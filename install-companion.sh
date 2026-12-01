@@ -9,27 +9,48 @@ die() {
 if [[ $# -ne 0 ]]; then
     die "usage: $0"
 fi
-if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
-    die 'the published companion requires x86-64 Linux'
-fi
+case "$(uname -s):$(uname -m)" in
+    Linux:x86_64) platform=linux-x86_64 ;;
+    Darwin:arm64) platform=macos-arm64 ;;
+    Darwin:x86_64) platform=macos-x86_64 ;;
+    *) die 'supported platforms are x86-64 Linux, Apple Silicon macOS, and Intel macOS' ;;
+esac
 if ((EUID == 0)); then
     die 'run this as your desktop user, without sudo'
 fi
-for command in curl jq sha256sum tar flock ss systemctl tailscale; do
+
+bin_dir="$HOME/.local/bin"
+commands=(curl jq tar)
+if [[ $platform == linux-* ]]; then
+    commands+=(sha256sum flock ss systemctl tailscale)
+    checksum=(sha256sum --check --status)
+    stat_args=(-c %a --)
+    mv_args=(-fT)
+else
+    if [[ $platform == macos-x86_64 && $(sysctl -n sysctl.proc_translated 2>/dev/null) == 1 ]]; then
+        platform=macos-arm64
+    fi
+    commands+=(shasum)
+    checksum=(shasum -a 256 --check --status)
+    stat_args=(-f %Lp)
+    mv_args=(-fh)
+fi
+for command in "${commands[@]}"; do
     command -v "$command" >/dev/null || die "required command not found: $command"
 done
 
-config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
-runtime_dir=${XDG_RUNTIME_DIR:-"/run/user/$EUID"}
-bin_dir="$HOME/.local/bin"
-unit_dir="$config_home/systemd/user"
-autostart_dir="$config_home/autostart"
-unit=nullptr-companion.service
+if [[ $platform == linux-* ]]; then
+    config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
+    runtime_dir=${XDG_RUNTIME_DIR:-"/run/user/$EUID"}
+    unit_dir="$config_home/systemd/user"
+    autostart_dir="$config_home/autostart"
+    unit=nullptr-companion.service
 
-manager_env=$(systemctl --user show-environment) ||
-    die 'cannot reach the systemd user manager; run this from your desktop session'
-exec 9>"$runtime_dir/nullptr-install.lock"
-flock -n 9 || die 'another nullptr maintenance command is running'
+    manager_env=$(systemctl --user show-environment) ||
+        die 'cannot reach the systemd user manager; run this from your desktop session'
+    exec 9>"$runtime_dir/nullptr-install.lock"
+    flock -n 9 || die 'another nullptr maintenance command is running'
+fi
 
 scratch=$(mktemp -d)
 staged=
@@ -52,7 +73,10 @@ tag=$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$sc
     die 'could not determine the latest stable GitHub release'
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected release tag: $tag"
 
-archive="nullptr-companion-linux-x86_64-$tag.tar.gz"
+archive="nullptr-companion-$platform-$tag.tar.gz"
+if ! jq -e --arg archive "$archive" 'any(.assets[]; .name == $archive)' "$scratch/release.json" >/dev/null; then
+    die "stable release $tag does not include a companion for $platform"
+fi
 release_url="https://github.com/$repo/releases/download/$tag"
 printf 'Downloading nullptr companion %s...\n' "$tag"
 download "$release_url/$archive" "$scratch/$archive"
@@ -65,7 +89,7 @@ awk -v archive="$archive" '
     END { if (count != 1) exit 1 }
 ' "$scratch/SHA256SUMS.txt" >"$scratch/companion.sha256" ||
     die 'release does not contain exactly one checksum for the companion'
-(cd "$scratch" && sha256sum --check --status companion.sha256) ||
+(cd "$scratch" && "${checksum[@]}" companion.sha256) ||
     die 'companion checksum does not match; installation was not changed'
 [[ $(tar -tzf "$scratch/$archive") == nullptr-companion ]] ||
     die 'companion archive has unexpected contents'
@@ -74,6 +98,30 @@ chmod 755 "$scratch/nullptr-companion"
 if ! "$scratch/nullptr-companion" --help >"$scratch/help.log" 2>&1; then
     cat "$scratch/help.log" >&2
     die 'the release companion cannot run on this system'
+fi
+
+service_changed=false
+install_file() {
+    local source=$1 destination=$2 mode=$3
+    if [[ ! -L $destination && -f $destination && $(stat "${stat_args[@]}" "$destination") == "$mode" ]] &&
+        cmp -s -- "$source" "$destination"; then
+        return
+    fi
+    [[ -L $destination || ! -d $destination ]] || die "install destination is a directory: $destination"
+    staged=$(mktemp "${destination}.XXXXXX")
+    install -m "$mode" -- "$source" "$staged"
+    mv "${mv_args[@]}" -- "$staged" "$destination"
+    staged=
+    service_changed=true
+}
+
+if [[ $platform == macos-* ]]; then
+    mkdir -p -- "$bin_dir"
+    install_file "$scratch/nullptr-companion" "$bin_dir/nullptr-companion" 755
+    printf 'Installed nullptr companion %s. Start Tailscale, then run in Terminal:\n  %q\n' \
+        "$tag" "$bin_dir/nullptr-companion"
+    printf '%s\n' 'If prompted, grant Accessibility permission in System Settings, then run the companion again.'
+    exit 0
 fi
 
 cat >"$scratch/$unit" <<'EOF'
@@ -102,20 +150,6 @@ NoDisplay=true
 EOF
 
 mkdir -p -- "$bin_dir" "$unit_dir" "$autostart_dir"
-service_changed=false
-install_file() {
-    local source=$1 destination=$2 mode=$3
-    if [[ ! -L $destination && -f $destination && $(stat -c %a -- "$destination") == "$mode" ]] &&
-        cmp -s -- "$source" "$destination"; then
-        return
-    fi
-    staged=$(mktemp "${destination}.XXXXXX")
-    install -m "$mode" -- "$source" "$staged"
-    mv -fT -- "$staged" "$destination"
-    staged=
-    service_changed=true
-}
-
 install_file "$scratch/nullptr-companion.desktop" "$autostart_dir/nullptr-companion.desktop" 644
 service_changed=false
 install_file "$scratch/nullptr-companion" "$bin_dir/nullptr-companion" 755
