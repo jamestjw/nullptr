@@ -196,6 +196,7 @@ ExecStart=%h/.local/bin/nullptr-companion
 Restart=on-failure
 RestartSec=5s
 StandardOutput=null
+StandardError=journal
 NoNewPrivileges=yes
 EOF
 
