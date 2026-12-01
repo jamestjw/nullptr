@@ -21,12 +21,14 @@ Use macOS 13 or later. With `jq` installed (for example, `brew install jq`), run
 ./install-companion.sh
 ```
 
-The installer selects the Apple Silicon or Intel archive from the latest stable release, verifies its checksum, and installs it in `~/.local/bin`. If the stable release has no Mac archive yet, you can download a matching GitHub Actions artifact or build from source.
+The installer selects the Apple Silicon or Intel archive from the latest stable release, verifies its checksum, and installs it in `~/.local/bin`. It registers a per-user LaunchAgent that starts the companion at login after pairing. If the stable release has no Mac archive yet, you can download a matching GitHub Actions artifact or build from source.
 
 - Release binaries are not notarized. If Gatekeeper blocks the downloaded companion, macOS shows **Open Anyway** under **System Settings → Privacy & Security** after the first launch attempt. You can also build the companion from source.
-- Start Tailscale before running the companion. The companion uses `tailscale` on your `PATH` or the CLI inside `/Applications/Tailscale.app`.
-- Run `~/.local/bin/nullptr-companion` from Terminal each time you want to use it. The first run requests permission to post input. Open **System Settings → Privacy & Security → Accessibility**, enable the terminal app or `nullptr-companion` shown in the list, and run it again.
-- To update, stop the companion with Ctrl+C and rerun `./install-companion.sh`. To remove it, stop it and run `./uninstall-companion.sh`. Use `--keep-token` to keep your pairing or `--purge` to delete it from `~/Library/Application Support/nullptr/token`.
+- Start Tailscale. The login service retries if Tailscale isn’t ready yet.
+- For the login service, allow the **binary itself** in **System Settings → Privacy & Security → Accessibility**. Click **+**, press **Cmd+Shift+G**, and enter `~/.local/bin/nullptr-companion`. When pairing from Terminal, macOS may also ask you to allow your terminal app.
+- For first-time pairing, run `~/.local/bin/nullptr-companion --pair` and scan the QR code. Once paired, press Ctrl+C and run `launchctl kickstart "gui/$UID/com.nullptr.companion"`. You can then close Terminal. If you already paired manually, stop the terminal copy so the service can take over.
+- Check the service with `launchctl print "gui/$UID/com.nullptr.companion"` and look for errors in `~/Library/Logs/nullptr-companion.log`.
+- Rerun `./install-companion.sh` to update. Run `./uninstall-companion.sh` to stop the service and remove it. Use `--keep-token` to keep your pairing or `--purge` to delete it from `~/Library/Application Support/nullptr/token`.
 
 ## Build both apps
 

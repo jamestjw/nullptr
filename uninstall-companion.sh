@@ -31,7 +31,13 @@ case $platform in
         exec 9>"$runtime_dir/nullptr-install.lock"
         flock -n 9 || die 'another nullptr maintenance command is running'
         ;;
-    Darwin) config_home="$HOME/Library/Application Support" ;;
+    Darwin)
+        config_home="$HOME/Library/Application Support"
+        domain="gui/$EUID"
+        label=com.nullptr.companion
+        launchctl print "$domain" >/dev/null 2>&1 ||
+            die 'cannot reach the launchd GUI session; run this from Terminal on your Mac'
+        ;;
     *) die 'supported platforms are Linux and macOS' ;;
 esac
 token="$config_home/nullptr/token"
@@ -50,6 +56,8 @@ if [[ $platform == Linux ]]; then
     if [[ $load_state != not-found ]]; then
         systemctl --user stop "$unit"
     fi
+elif launchctl print "$domain/$label" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$label"
 fi
 
 if [[ $purge == yes ]]; then
@@ -59,6 +67,8 @@ rm -f -- "$HOME/.local/bin/nullptr-companion"
 if [[ $platform == Linux ]]; then
     rm -f -- "$config_home/autostart/nullptr-companion.desktop" "$config_home/systemd/user/$unit"
     systemctl --user daemon-reload
+else
+    rm -f -- "$HOME/Library/LaunchAgents/$label.plist"
 fi
 if [[ $purge == yes ]]; then
     printf '%s\n' 'Uninstalled the nullptr companion and cleared its saved pairing.'
