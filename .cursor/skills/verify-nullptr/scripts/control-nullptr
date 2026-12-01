@@ -10,7 +10,6 @@ activity=$app/.MainActivity
 avd=$(basename "$run")
 emu_port=${EMU_PORT:-5558}
 port=${COMPANION_PORT:-47823}
-second_port=${SECOND_COMPANION_PORT:-}
 sdk=${ANDROID_EMULATOR_SDK:-${ANDROID_HOME:-}}
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -44,20 +43,46 @@ desktop() {
     DISPLAY=:$(cat "$work/display") XAUTHORITY=$work/Xauthority "$@"
 }
 start_companion() {
-    local name=$1 listener=$2 config=$3
-    shift 3
-    [[ -z $(port_owner "$listener") ]] || die "Companion port $listener is in use."
-    session "$name" env DISPLAY=:"$(cat "$work/display")" XAUTHORITY="$work/Xauthority" \
-        XDG_CONFIG_HOME="$config" "$work/nullptr-companion" \
-        --listen "$(cat "$work/host")" --port "$listener" "$@"
+    local host=$1
+    shift
+    [[ -z $(port_owner "$port") ]] || die "Companion port $port is in use."
+    session companion env DISPLAY=:"$(cat "$work/display")" XAUTHORITY="$work/Xauthority" \
+        XDG_CONFIG_HOME="$work/config" "$work/nullptr-companion" --listen "$host" --port "$port" "$@"
 }
 companion_ready() {
-    local pid name=${1:-companion} listener=${2:-$port}
-    pid=$(tm display-message -p -t "$name:0.0" '#{pane_pid}') &&
+    local pid
+    pid=$(tm display-message -p -t 'companion:0.0' '#{pane_pid}') &&
         [[ $(readlink "/proc/$pid/exe") == "$work/nullptr-companion" ]] &&
-        grep -Fq "pid=$pid," <<<"$(port_owner "$listener")" &&
+        grep -Fq "pid=$pid," <<<"$(port_owner "$port")" &&
         [[ $(curl -sS --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' \
-            "http://$(cat "$work/host"):$listener/v1/input") == 401 ]]
+            "http://$(cat "$work/host"):$port/v1/input") == 401 ]]
+}
+second_companion_ready() {
+    local second_port listener pid
+    [[ -f $work/second-port ]] || return 0
+    second_port=$(cat "$work/second-port")
+    listener=$(port_owner "$second_port")
+    pid=$(sed -n 's/.*pid=\([0-9]\+\),.*/\1/p' <<<"$listener" | head -n1)
+    [[ -n $pid && $(readlink "/proc/$pid/exe") == "$work/nullptr-companion" ]] &&
+        [[ $(curl -sS --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' \
+            "http://$(cat "$work/host"):$second_port/v1/input") == 401 ]]
+}
+owned_connection() {
+    local active=0 listener
+    local listeners=("$port")
+    if [[ -f $work/second-port ]]; then
+        listeners+=("$(cat "$work/second-port")")
+    fi
+    for listener in "${listeners[@]}"; do
+        if [[ -n $(ss -Htn state established "sport = :$listener") ]]; then
+            active=$((active + 1))
+        fi
+    done
+    [[ $active == 1 ]]
+}
+connected() {
+    local ui=$1
+    grep -Fq 'text="Connected · ' <<<"$ui" && owned_connection
 }
 booted() {
     if ! tm has-session -t '=emulator' 2>/dev/null; then
@@ -71,27 +96,39 @@ foreground() {
     local marker=$1
     show_ui | grep -F "package=\"$app\"" | grep -Fq "$marker"
 }
-valid_port() { [[ $1 =~ ^[1-9][0-9]{3,4}$ && $1 -ge 1024 && $1 -le 65535 ]]; }
-connected() {
-    local ui=$1 listener active=0
-    local listeners=("$port")
-    if tm has-session -t '=second' 2>/dev/null; then
-        listeners+=("$second_port")
-    fi
-    grep -Fq 'text="Connected · ' <<<"$ui" || return 1
-    for listener in "${listeners[@]}"; do
-        if [[ -n $(ss -Htn state established "sport = :$listener") ]]; then
-            active=$((active + 1))
-        fi
+stop_process() {
+    local pid=$1 expected=$2 actual
+    actual=$(readlink "/proc/$pid/exe" 2>/dev/null || :)
+    [[ $actual == "$expected" ]] || return 0
+    kill -TERM "$pid" 2>/dev/null || :
+    for _ in $(seq 1 10); do
+        actual=$(readlink "/proc/$pid/exe" 2>/dev/null || :)
+        [[ $actual != "$expected" ]] && return 0
+        sleep 1
     done
-    [[ $active == 1 ]]
+    [[ $(readlink "/proc/$pid/exe" 2>/dev/null || :) == "$expected" ]] &&
+        kill -KILL "$pid" 2>/dev/null || :
 }
 cleanup() {
     if [[ -f $work/device ]]; then
         read -r emu_port adb_bin < "$work/device"
         if owns_device; then device emu kill >/dev/null || :; fi
     fi
-    if [[ -S $work/tmux ]]; then tm kill-server || :; fi
+    if [[ -f $work/companion-second.pid && -f $work/second-port ]]; then
+        pid=$(cat "$work/companion-second.pid")
+        if [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == "$work/nullptr-companion" ]] &&
+            grep -Fq -- "--port $(cat "$work/second-port")" < <(tr '\0' ' ' < "/proc/$pid/cmdline"); then
+            stop_process "$pid" "$work/nullptr-companion"
+        fi
+    fi
+    if [[ -S $work/tmux ]]; then
+        pid=$(tm display-message -p -t 'x11:0.0' '#{pane_pid}' 2>/dev/null || :)
+        xvfb=$(readlink "/proc/$pid/exe" 2>/dev/null || :)
+        if [[ -n $pid && $(basename "$xvfb") == Xvfb ]]; then
+            stop_process "$pid" "$xvfb"
+        fi
+        tm kill-server || :
+    fi
     if [[ -f $work/owner && $(cat "$work/owner") == "$run" ]]; then
         rm -rf -- "$work"
     fi
@@ -108,14 +145,8 @@ case ${1:?missing command} in
         adb_bin=$(command -v adb)
         [[ $emu_port =~ ^[0-9]+$ && $emu_port -ge 5554 && $emu_port -le 5682 && $((emu_port % 2)) == 0 ]] ||
             die "EMU_PORT must be an even console port from 5554 to 5682."
-        valid_port "$port" || die "Invalid COMPANION_PORT."
-        if [[ -n $second_port ]]; then
-            valid_port "$second_port" || die "Invalid SECOND_COMPANION_PORT."
-            [[ $second_port != "$port" && $second_port != "$emu_port" && $second_port != "$((emu_port+1))" ]] ||
-                die "SECOND_COMPANION_PORT conflicts with another run port."
-        fi
-        [[ $port != "$emu_port" && $port != "$((emu_port+1))" ]] || die "COMPANION_PORT conflicts with the emulator ports."
-        for used_port in "$port" "$emu_port" "$((emu_port + 1))" $second_port; do
+        [[ $port =~ ^[0-9]+$ && $port -ge 1024 && $port -le 65535 ]] || die "Invalid COMPANION_PORT."
+        for used_port in "$port" "$emu_port" "$((emu_port + 1))"; do
             [[ -z $(port_owner "$used_port") ]] || die "Port $used_port is in use."
         done
         host=$(tailscale ip -4)
@@ -125,7 +156,6 @@ case ${1:?missing command} in
         mkdir -p "$proof" "$work/avd/$avd.avd" "$work/emulator-home" "$work/config"
         printf '%s\n' "$host" > "$work/host"
         printf '%s\n' "$port" > "$work/port"
-        printf '%s\n' "$second_port" > "$work/second-port"
         printf '%s %s\n' "$emu_port" "$adb_bin" > "$work/device"
         ./gradlew :android:assembleDebug > "$proof/android-build.log" 2>&1
         (cd companion && CGO_ENABLED=1 go build -o "$work/nullptr-companion" .) > "$proof/companion-build.log" 2>&1
@@ -139,7 +169,7 @@ case ${1:?missing command} in
         poll 10 test -s "$work/display" || { cat "$work/x11.log" >&2; die "Xvfb did not start."; }
         xauth -f "$work/Xauthority" add ":$(cat "$work/display")" . "$cookie"
         desktop xdpyinfo | grep -F 'XTEST' > "$proof/x11-extension.txt"
-        start_companion companion "$port" "$work/config"
+        start_companion "$host"
         poll 10 companion_ready || {
             tm list-panes -a -F '#{session_name} #{pane_pid}' >&2 || :
             port_owner "$port" >&2
@@ -156,7 +186,7 @@ case ${1:?missing command} in
                 print "P1"; print width, height;
                 for (i = 1; i <= height; i++) print rows[i]
             }' "$work/companion.log" |
-                magick pbm:- -scale 380x380 -gravity center -background white -extent 640x480 "$work/pairing.png"
+                magick pbm:- -scale 180x180 -gravity center -background white -extent 640x480 "$work/pairing.png"
             camera=imagefile:$work/pairing.png
         fi
         cat > "$work/avd/$avd.ini" <<EOF
@@ -192,22 +222,23 @@ EOF
     *)
         read -r emu_port adb_bin < "$work/device"
         port=$(cat "$work/port")
-        second_port=$(cat "$work/second-port")
         owns_device || die "The run does not own the selected emulator."
         shift_command=$1
         shift
         case $shift_command in
             doctor)
                 companion_ready || die "Expected companion build does not own the port or the auth gate did not respond."
-                if tm has-session -t '=second' 2>/dev/null; then
-                    companion_ready second "$second_port" || die "Second companion listener is unhealthy."
-                fi
-                sha256sum --check --status "$proof/build.sha256" || die "Built files changed since launch."
+                second_companion_ready || die "Second companion listener is not the expected build or its auth gate failed."
+                expected_companion=$(sed -n '2s/^\([[:xdigit:]]*\).*/\1/p' "$proof/build.sha256")
+                [[ $(sha256sum "$work/nullptr-companion" | cut -d' ' -f1) == "$expected_companion" ]] ||
+                    die "Built companion changed since launch."
                 remote_apk=$(device shell pm path "$app" | tr -d '\r' | sed -n 's/^package://p')
                 [[ $(device exec-out cat "$remote_apk" | sha256sum | cut -d' ' -f1) == \
                     $(head -n1 "$proof/build.sha256" | cut -d' ' -f1) ]] || die "Installed APK does not match the build."
                 if connected "$(show_ui)"; then
                     printf 'Doctor: matching builds, owned listener, authenticated Android session.\n'
+                elif foreground 'text="Hide"' && owned_connection; then
+                    printf 'Doctor: matching builds, owned listener, authenticated Android keyboard session.\n'
                 elif foreground 'text="Pair a computer"' &&
                     grep -Fq 'expires in 10 minutes)' "$work/companion.log" &&
                     [[ ! -e $work/config/nullptr/token ]] &&
@@ -243,13 +274,7 @@ print(" ".join(re.findall(r"\d+", nodes[0].attrib["bounds"])))
                 device exec-out screencap -p > "$proof/$1.png"
                 ;;
             desktop) desktop "$@" ;;
-            pairing-line)
-                case ${1:-primary} in
-                    primary) grep -m1 '^Pair at ' "$work/companion.log" ;;
-                    second) grep -m1 '^Pair at ' "$work/second.log" ;;
-                    *) die "Use pairing-line [primary|second]." ;;
-                esac
-                ;;
+            pairing-line) grep -m1 '^Pair at ' "$work/companion.log" ;;
             stop-companion)
                 pid=$(tm display-message -p -t 'companion:0.0' '#{pane_pid}')
                 [[ $(readlink "/proc/$pid/exe") == "$work/nullptr-companion" ]] || die "Unexpected companion process."
@@ -257,14 +282,8 @@ print(" ".join(re.findall(r"\d+", nodes[0].attrib["bounds"])))
                 poll 10 bash -c '! kill -0 "$1" 2>/dev/null' bash "$pid" || die "Companion did not stop."
                 ;;
             start-companion)
-                start_companion companion "$port" "$work/config" "$@"
+                start_companion "$(cat "$work/host")" "$@"
                 poll 10 companion_ready || die "Companion did not restart."
-                ;;
-            start-second)
-                [[ -n $second_port ]] || die "Set SECOND_COMPANION_PORT at launch."
-                mkdir -p "$work/config-second"
-                start_companion second "$second_port" "$work/config-second"
-                poll 10 companion_ready second "$second_port" || die "Second companion did not start."
                 ;;
             *) die "Unknown command: $shift_command" ;;
         esac

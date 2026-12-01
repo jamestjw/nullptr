@@ -26,4 +26,3 @@ Preconditions: connected Trackpad, isolated X11 observer as in [Trackpad gesture
 - A fresh app uses `Pointer sensitivity · 100%` and an unchecked `Invert scroll`.
 - Measure pointer travel away from desktop edges; clipping can hide a change in sensitivity.
 - Checking the switch and reopening Settings proves persistence, but it cannot prove wheel reversal without the paired two-finger drive.
-- Invert scroll reverses both axes; use a horizontal slide as well when checking horizontal wheel behavior. Settings apply across saved computers.

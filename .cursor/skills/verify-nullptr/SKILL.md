@@ -1,11 +1,11 @@
 ---
 name: verify-nullptr
-description: Verify the real nullptr Android trackpad UI and desktop companion. Use for pairing, saved computers, reconnects, pointer gestures, settings, or remote keyboard input; the scripted harness runs on Linux X11.
+description: Launch and verify the real nullptr Android trackpad UI and Linux X11 companion. Use for end-to-end checks of pairing, reconnects, pointer gestures, settings, or remote keyboard input, and to capture Android UI and desktop evidence.
 ---
 
 # Verify nullptr
 
-The Android app is the primary surface. The companion CLI prints onboarding details and delivers phone input to Linux X11 or macOS. Read the [feature map](features/README.md) before choosing a journey.
+The Android app is the primary surface. The Linux companion is a CLI that prints onboarding details and delivers phone input to X11. Read the [feature map](features/README.md) before choosing a journey.
 
 ## Launch
 
@@ -30,9 +30,7 @@ The default extra companion port is `47823`; the default emulator console/ADB po
 
 ## Doctor
 
-Run `v doctor` when anything looks off. It checks the owned emulator and listeners, the installed APK and companion against launch hashes, and either a fresh pairing form with an unconsumed code or the app's `Connected · <name or address>` state with an established connection on exactly one owned companion port. It probes the listeners with an unauthenticated `GET /v1/input`, which must return 401 and cannot take the active input slot. Before pairing, this proves the auth gate is up; complete the real pairing journey to prove the emulator can reach it. Doctor does not change pairing or preferences.
-
-Just after switching away from a newly paired computer, allow up to 15 seconds for its idle HTTP pairing connection to expire before expecting doctor to see only one connected port.
+Run `v doctor` when anything looks off. It checks the owned emulator and listener, the exact installed APK and companion against launch hashes, and either a fresh pairing form with an unconsumed code, the app's authenticated `Connected · <address>` state, or the keyboard-open state with a live connection. It probes the listener with an unauthenticated `GET /v1/input`, which must return 401 and cannot take the active input slot. Before pairing, this proves the auth gate is up; complete the real pairing journey to prove the emulator can reach it. Doctor does not change pairing or preferences.
 
 ## Drive
 
@@ -56,4 +54,4 @@ Run cleanup after failed attempts too. It targets the run's emulator and private
 
 ## Helpers
 
-`scripts/control-nullptr` is executable; invoke it via `v` above or as `.cursor/skills/verify-nullptr/scripts/control-nullptr "$RUN" COMMAND`. Commands: `launch`, `doctor`, `ui`, `bounds ATTRIBUTE VALUE`, `tap ATTRIBUTE VALUE`, `capture LABEL`, `adb …`, `desktop …`, `pairing-line [primary|second]`, `stop-companion`, `start-companion [--pair]`, `start-second`, and `cleanup`. `pairing-line` is for interactive use; its output contains the live code. For the Devices journey, set `SECOND_COMPANION_PORT=47824` (or another free port) at launch and then run `v start-second`. The second companion uses the same build and private X display but a separate listener and credential directory. Keep this option unset for single-computer runs.
+`scripts/control-nullptr` is executable; invoke it via `v` above or as `.cursor/skills/verify-nullptr/scripts/control-nullptr "$RUN" COMMAND`. Commands: `launch`, `doctor`, `ui`, `bounds ATTRIBUTE VALUE`, `tap ATTRIBUTE VALUE`, `capture LABEL`, `adb …`, `desktop …`, `pairing-line`, `stop-companion`, `start-companion [--pair]`, and `cleanup`. `pairing-line` is for interactive use; its output contains the live code.
