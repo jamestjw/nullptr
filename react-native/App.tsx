@@ -3,6 +3,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   BackHandler,
   Keyboard,
@@ -23,10 +24,10 @@ import { connect, pair, parsePairingQr } from './src/connection';
 import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
 import type { KeyboardIssue, KeyboardKey } from './src/keyboard';
-import { defaultSettings, load, saveComputer, saveSettings } from './src/storage';
-import type { Settings } from './src/storage';
+import { defaultSettings, emptyDevices, load, saveDevices, saveSettings } from './src/storage';
+import type { Devices, SavedComputer, Settings } from './src/storage';
 
-type Screen = 'loading' | 'pairing' | 'trackpad' | 'settings' | 'error';
+type Screen = 'loading' | 'pairing' | 'trackpad' | 'devices' | 'settings' | 'error';
 type PairingStatus =
   | { kind: 'idle' | 'scanning' }
   | { kind: 'pairing' | 'error'; message: string };
@@ -82,11 +83,13 @@ function Heading({ title }: { title: string }) {
 
 function PairingScreen({
   savedAddress,
+  canCancel,
   onPaired,
   onCancel,
 }: {
   savedAddress: string | null;
-  onPaired: (computer: Computer) => void;
+  canCancel: boolean;
+  onPaired: (computer: Computer) => Promise<void>;
   onCancel: () => void;
 }) {
   const [address, setAddress] = useState(savedAddress ?? '');
@@ -128,8 +131,7 @@ function PairingScreen({
       }
       setStatus({ kind: 'pairing', message: `Pairing with ${details.address.trim()}…` });
       const computer = await pair(details.address, details.code);
-      await saveComputer(computer);
-      onPaired(computer);
+      await onPaired(computer);
     } catch (error) {
       setStatus({
         kind: 'error',
@@ -139,6 +141,15 @@ function PairingScreen({
       operation.current = false;
     }
   }
+
+  useEffect(() => {
+    if (!canCancel) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!operation.current) onCancel();
+      return true;
+    });
+    return () => back.remove();
+  }, [canCancel, onCancel]);
 
   function closeScanner(next: PairingStatus) {
     if (!scanning.current) return;
@@ -204,7 +215,110 @@ function PairingScreen({
         </Text>
       )}
       <Button label="Pair computer" primary onPress={() => submit()} disabled={busy} />
-      {savedAddress && <Button label="Back to trackpad" onPress={onCancel} disabled={busy} />}
+      {canCancel && <Button label="Back to devices" onPress={onCancel} disabled={busy} />}
+    </ScrollView>
+  );
+}
+
+function DevicesScreen({
+  devices, onAdd, onUse, onRename, onForget, onBack,
+}: {
+  devices: Devices;
+  onAdd: (address?: string) => void;
+  onUse: (address: string) => Promise<void>;
+  onRename: (address: string, name: string) => Promise<void>;
+  onForget: (address: string) => Promise<void>;
+  onBack: () => void;
+}) {
+  const [editing, setEditing] = useState<{ computer: SavedComputer; name: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const busy = useRef(false);
+
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy.current) {
+        if (editing) setEditing(null);
+        else onBack();
+      }
+      return true;
+    });
+    return () => back.remove();
+  }, [editing, onBack]);
+
+  async function persist(change: () => Promise<void>) {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    setError(false);
+    try {
+      await change();
+      setEditing(null);
+    } catch {
+      setError(true);
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  }
+
+  function manage(computer: SavedComputer) {
+    const label = computer.name ?? computer.address;
+    Alert.alert(label, undefined, [
+      { text: 'Rename', onPress: () => setEditing({ computer, name: computer.name ?? '' }) },
+      { text: 'Pair again', onPress: () => onAdd(computer.address) },
+      {
+        text: 'Forget', style: 'destructive', onPress: () => {
+          Alert.alert(`Forget ${label}?`, "You'll need a new pairing code to use this computer again.", [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Forget', style: 'destructive', onPress: () => { void persist(() => onForget(computer.address)); } },
+          ]);
+        },
+      },
+    ], { cancelable: true });
+  }
+
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.form}>
+      <Heading title="Devices" />
+      <Button label="Add computer" primary disabled={saving} onPress={() => onAdd()} />
+      {error && <Text accessibilityLiveRegion="polite" style={styles.error}>Could not save your devices.</Text>}
+      {devices.computers.map(computer => {
+        const active = devices.selected === computer.address;
+        const label = computer.name ?? computer.address;
+        return (
+          <View key={computer.address} style={styles.field}>
+            <Text style={styles.label}>{label}</Text>
+            {computer.name && <Text style={styles.muted}>{computer.address}</Text>}
+            {active && <Text style={styles.connected}>Current computer</Text>}
+            {editing?.computer.address === computer.address ? (
+              <>
+                <TextInput
+                  accessibilityLabel="Computer name"
+                  autoFocus
+                  maxLength={48}
+                  editable={!saving}
+                  placeholder={computer.address}
+                  placeholderTextColor={palette.muted}
+                  style={styles.input}
+                  value={editing.name}
+                  onChangeText={name => setEditing({ computer, name })}
+                />
+                <View style={styles.row}>
+                  <Button label="Save" disabled={saving} onPress={() => persist(() => onRename(computer.address, editing.name))} />
+                  <Button label="Cancel" disabled={saving} onPress={() => setEditing(null)} />
+                </View>
+              </>
+            ) : (
+              <View style={styles.row}>
+                {!active && <Button label="Use" accessibilityLabel={`Use ${label}`} disabled={saving} onPress={() => persist(() => onUse(computer.address))} />}
+                <Button label="Manage" accessibilityLabel={`Manage ${label}`} disabled={saving} onPress={() => manage(computer)} />
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <Button label="Back to trackpad" disabled={saving} onPress={onBack} />
     </ScrollView>
   );
 }
@@ -250,7 +364,8 @@ function SettingsScreen({
 export default function App() {
   useKeepAwake();
   const [screen, setScreen] = useState<Screen>('loading');
-  const [computer, setComputer] = useState<Computer | null>(null);
+  const [devices, setDevices] = useState(emptyDevices);
+  const [pairingAddress, setPairingAddress] = useState<string | null>(null);
   const [settings, setSettings] = useState(defaultSettings);
   const [settingsError, setSettingsError] = useState(false);
   const [status, setStatus] = useState<ConnectionStatus>({ kind: 'IDLE' });
@@ -259,8 +374,11 @@ export default function App() {
   const [keyboardNotice, setKeyboardNotice] = useState<string | null>(null);
   const connection = useRef<ReturnType<typeof connect> | null>(null);
   const settingsWrites = useRef(Promise.resolve());
-  const address = computer?.address ?? null;
-  const wantsConnection = screen === 'trackpad' || screen === 'settings';
+  const computer = devices.computers.find(item => item.address === devices.selected);
+  const address = computer?.address;
+  const token = computer?.token;
+  const label = computer?.name ?? address;
+  const wantsConnection = screen === 'trackpad' || screen === 'settings' || screen === 'devices';
   const keyboardReady = status.kind === 'CONNECTED' && status.keyboard;
 
   function sendDraft() {
@@ -280,9 +398,9 @@ export default function App() {
     let active = true;
     load().then(saved => {
       if (!active) return;
-      setComputer(saved.computer);
+      setDevices(saved.devices);
       setSettings(saved.settings);
-      setScreen(saved.computer ? 'trackpad' : 'pairing');
+      setScreen(saved.devices.selected ? 'trackpad' : 'pairing');
     }).catch(() => {
       if (active) setScreen('error');
     });
@@ -292,8 +410,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!wantsConnection || !computer) return;
-    const paired = computer;
+    if (!wantsConnection || !address || !token) return;
+    const paired = { address, token };
     function update(state: string | null) {
       if (state === 'active') {
         connection.current ??= connect(paired, setStatus, (issue: KeyboardIssue) => {
@@ -312,7 +430,29 @@ export default function App() {
       connection.current?.stop();
       connection.current = null;
     };
-  }, [computer, wantsConnection]);
+  }, [address, token, wantsConnection]);
+
+  async function updateDevices(next: Devices) {
+    await saveDevices(next);
+    if (next.selected !== devices.selected ||
+        next.computers.find(item => item.address === next.selected)?.token !== token) {
+      connection.current?.stop();
+      connection.current = null;
+      setStatus({ kind: 'IDLE' });
+      setDraft('');
+      setKeyboardNotice(null);
+      setKeyboardOpen(false);
+    }
+    setDevices(next);
+  }
+
+  function showPairing(target?: string) {
+    connection.current?.stop();
+    connection.current = null;
+    setStatus({ kind: 'IDLE' });
+    setPairingAddress(target ?? null);
+    setScreen('pairing');
+  }
 
   useEffect(() => {
     if (screen === 'trackpad' && keyboardReady) return;
@@ -347,9 +487,9 @@ export default function App() {
   }, [screen]);
 
   const statusText: Record<ConnectionStatus['kind'], string> = {
-    IDLE: address ? `Saved computer · ${address}` : 'No computer paired',
-    CONNECTING: `Connecting to ${address}…`,
-    CONNECTED: `Connected · ${address}${keyboardReady ? '' : ' · Trackpad only'}`,
+    IDLE: label ? `Saved computer · ${label}` : 'No computer paired',
+    CONNECTING: `Connecting to ${label}…`,
+    CONNECTED: `Connected · ${label}${keyboardReady ? '' : ' · Trackpad only'}`,
     RETRYING: 'Connection lost. Retrying…',
     UNPAIRED: 'Pairing expired or was replaced. Pair again.',
     UPDATE_REQUIRED: 'Update the companion on your computer.',
@@ -364,22 +504,46 @@ export default function App() {
           {screen === 'error' && <Text style={styles.error}>Could not load the saved trackpad settings.</Text>}
           {screen === 'pairing' && (
             <PairingScreen
-              savedAddress={address}
-              onPaired={pairedComputer => {
-                setComputer(pairedComputer);
+              savedAddress={pairingAddress}
+              canCancel={devices.selected !== null}
+              onPaired={async pairedComputer => {
+                const existing = devices.computers.find(item => item.address === pairedComputer.address);
+                const computers = existing
+                  ? devices.computers.map(item => item === existing ? { ...pairedComputer, name: item.name } : item)
+                  : [...devices.computers, pairedComputer];
+                await updateDevices({ computers, selected: pairedComputer.address });
                 setScreen('trackpad');
               }}
-              onCancel={() => setScreen('trackpad')}
+              onCancel={() => setScreen('devices')}
+            />
+          )}
+          {screen === 'devices' && (
+            <DevicesScreen
+              devices={devices}
+              onBack={() => setScreen('trackpad')}
+              onAdd={showPairing}
+              onUse={async selected => {
+                await updateDevices({ ...devices, selected });
+                setScreen('trackpad');
+              }}
+              onRename={(address, name) => updateDevices({
+                ...devices,
+                computers: devices.computers.map(item =>
+                  item.address === address ? { ...item, name: name.trim() || undefined } : item),
+              })}
+              onForget={async address => {
+                const computers = devices.computers.filter(item => item.address !== address);
+                const selected = devices.selected === address ? computers[0]?.address ?? null : devices.selected;
+                await updateDevices({ computers, selected });
+                if (!selected) showPairing();
+              }}
             />
           )}
           {screen === 'trackpad' && (
             <>
               <View style={styles.row}>
                 <Heading title="Trackpad" />
-                <Button label="Pair" onPress={() => {
-                  setStatus({ kind: 'IDLE' });
-                  setScreen('pairing');
-                }} />
+                <Button label="Devices" onPress={() => setScreen('devices')} />
                 <Button label="Settings" onPress={() => setScreen('settings')} />
               </View>
               <Text accessibilityLiveRegion="polite" style={[styles.muted, status.kind === 'CONNECTED' && styles.connected]}>

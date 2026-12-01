@@ -25,6 +25,8 @@ Open **nullptr RN trackpad** and use the companion's pairing code or QR. If you 
 
 To type on the desktop, tap **Keyboard**, enter text, and tap **Send**. The special-key buttons send their keys immediately. If the app shows **Trackpad only**, update the companion to enable keyboard input.
 
+Open **Devices** to pair more computers, switch between them, rename them, or forget them. The app remembers the selected computer. Existing pairings are kept when you update from a React Native build that used secure storage.
+
 ## Generate the iOS project
 
 On macOS with Xcode and CocoaPods, run `npm ci`, then `npx expo prebuild --platform ios` from this directory. Open the generated `.xcworkspace` in Xcode and select your signing team. The generated iOS project and Android host use the same TypeScript app.
