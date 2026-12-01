@@ -42,7 +42,7 @@ jobs:
       - name: Build and lint Android app
         run: ./gradlew --no-daemon :android:assembleDebug :android:lintDebug
       - name: Upload debug APK
-        if: github.ref_type != 'tag'
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: android-debug-apk
