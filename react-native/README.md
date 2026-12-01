@@ -23,7 +23,7 @@ Update the desktop companion to a build from the same checkout before pairing. T
 
 Open **nullptr RN trackpad** and use the companion's pairing code or QR. If you used an earlier React Native build, pair again and set your preferences again. This build uses the operating system's secure storage for the pairing credential.
 
-To type on the desktop, tap **Keyboard**, enter text, and tap **Send**. The special-key buttons send their keys immediately. If the app shows **Trackpad only**, update the companion to enable keyboard input.
+To type on the desktop, tap **Keyboard**. On Android, text is sent automatically as the phone keyboard commits it. On iOS, type your text and tap **Send**. The special-key buttons send their keys immediately. If the app shows **Trackpad only**, update the companion to enable keyboard input.
 
 Open **Devices** to pair more computers, switch between them, rename them, or forget them. The app remembers the selected computer. Existing pairings are kept when you update from a React Native build that used secure storage.
 

@@ -1,0 +1,14 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+android {
+  namespace "com.nullptr.trackpad.expo"
+  sourceSets.main.java.srcDir(file("../../../../shared/android/src/main/java"))
+
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

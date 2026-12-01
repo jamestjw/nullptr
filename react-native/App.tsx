@@ -1,7 +1,8 @@
 import Slider from '@react-native-community/slider';
+import { requireNativeView } from 'expo';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useKeepAwake } from 'expo-keep-awake';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -9,6 +10,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -17,13 +19,15 @@ import {
   Text,
   TextInput,
   View,
+  type ViewProps,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Touchpad from './src/Touchpad';
+import type { InputEvent } from './src/Touchpad';
 import { connect, pair, parsePairingQr } from './src/connection';
 import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
-import type { KeyboardIssue, KeyboardKey } from './src/keyboard';
+import type { KeyboardEvent, KeyboardIssue, KeyboardKey } from './src/keyboard';
 import { defaultSettings, emptyDevices, load, saveDevices, saveSettings } from './src/storage';
 import type { Devices, SavedComputer, Settings } from './src/storage';
 
@@ -31,6 +35,20 @@ type Screen = 'loading' | 'pairing' | 'trackpad' | 'devices' | 'settings' | 'err
 type PairingStatus =
   | { kind: 'idle' | 'scanning' }
   | { kind: 'pairing' | 'error'; message: string };
+
+type LiveKeyboardHandle = {
+  tap: (key: KeyboardKey) => Promise<void>;
+  preparePointerPress: (id: number) => Promise<void>;
+};
+type LiveKeyboardEvent = KeyboardEvent | { type: 'pointerReady'; id: number };
+type PendingPointerPress = { id: number; ready: boolean; events: InputEvent[] };
+
+const LiveKeyboard = Platform.OS === 'android' ? requireNativeView<ViewProps & {
+  ref: React.Ref<LiveKeyboardHandle>;
+  active: boolean;
+  onInput: (event: { nativeEvent: LiveKeyboardEvent }) => void;
+  onDismiss: () => void;
+}>('TrackpadKeyboard') : null;
 
 const palette = {
   background: '#11161c',
@@ -373,6 +391,9 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [keyboardNotice, setKeyboardNotice] = useState<string | null>(null);
   const connection = useRef<ReturnType<typeof connect> | null>(null);
+  const liveKeyboard = useRef<LiveKeyboardHandle | null>(null);
+  const pendingPointer = useRef<PendingPointerPress[]>([]);
+  const pointerPressId = useRef(0);
   const settingsWrites = useRef(Promise.resolve());
   const computer = devices.computers.find(item => item.address === devices.selected);
   const address = computer?.address;
@@ -380,6 +401,53 @@ export default function App() {
   const label = computer?.name ?? address;
   const wantsConnection = screen === 'trackpad' || screen === 'settings' || screen === 'devices';
   const keyboardReady = status.kind === 'CONNECTED' && status.keyboard;
+
+  const setLiveKeyboard = useCallback((view: LiveKeyboardHandle | null) => {
+    liveKeyboard.current = view;
+    if (!view) pendingPointer.current = [];
+  }, []);
+
+  function releasePointerPress(id: number) {
+    const queue = pendingPointer.current;
+    const press = queue.find(item => item.id === id);
+    if (!press) return;
+    press.ready = true;
+    while (queue[0]?.ready) {
+      for (const event of queue.shift()!.events) connection.current?.send(event);
+    }
+  }
+
+  function sendPointer(event: InputEvent) {
+    const keyboard = liveKeyboard.current;
+    const queue = pendingPointer.current;
+    if (keyboard && event.type === 'button' && event.down) {
+      // Keep the click and any following drag events behind the IME's final text.
+      const id = ++pointerPressId.current;
+      queue.push({ id, ready: false, events: [event] });
+      keyboard.preparePointerPress(id).catch(() => releasePointerPress(id));
+    } else if (queue.length) {
+      queue[queue.length - 1].events.push(event);
+    } else {
+      connection.current?.send(event);
+    }
+  }
+
+  function handleLiveInput({ nativeEvent }: { nativeEvent: LiveKeyboardEvent }) {
+    if (nativeEvent.type === 'pointerReady') {
+      releasePointerPress(nativeEvent.id);
+    } else if (!connection.current?.send(nativeEvent)) {
+      setKeyboardNotice('Input was not sent. Reconnect and type it again.');
+    }
+  }
+
+  function tapSpecialKey(key: KeyboardKey) {
+    const keyboard = liveKeyboard.current;
+    if (keyboard) {
+      keyboard.tap(key).catch(() => setKeyboardNotice('Input was not sent. Try again.'));
+    } else {
+      connection.current?.send({ type: 'keyTap', key });
+    }
+  }
 
   function sendDraft() {
     let end = 0;
@@ -554,7 +622,7 @@ export default function App() {
                   enabled={status.kind === 'CONNECTED'}
                   sensitivity={0.4 + settings.sensitivity / 50}
                   invertScroll={settings.invertScroll}
-                  send={event => connection.current?.send(event)}
+                  send={sendPointer}
                 />
               </View>
               <Text style={styles.hint}>Tap to click · Hold to drag · Two fingers to scroll or right-click</Text>
@@ -576,13 +644,22 @@ export default function App() {
                         key={key}
                         label={specialKeys[key]}
                         accessibilityLabel={key}
-                        onPress={() => connection.current?.send({ type: 'keyTap', key })}
+                        onPress={() => tapSpecialKey(key)}
                       />
                     ))}
                   </ScrollView>
                 )}
               </View>
-              {keyboardOpen && keyboardReady && (
+              {LiveKeyboard && keyboardReady && (
+                <LiveKeyboard
+                  ref={setLiveKeyboard}
+                  style={styles.liveKeyboard}
+                  active={keyboardOpen}
+                  onInput={handleLiveInput}
+                  onDismiss={() => setKeyboardOpen(false)}
+                />
+              )}
+              {!LiveKeyboard && keyboardOpen && keyboardReady && (
                 <View style={styles.row}>
                   <TextInput
                     accessibilityLabel="Text to send to the desktop"
@@ -623,6 +700,7 @@ const styles = StyleSheet.create({
   connected: { color: palette.accent },
   error: { color: palette.error },
   notice: { color: '#ffcd8e', fontSize: 13 },
+  liveKeyboard: { position: 'absolute', width: 1, height: 1 },
   draft: { flex: 1, maxHeight: 100 },
   field: { gap: 4 },
   input: {
