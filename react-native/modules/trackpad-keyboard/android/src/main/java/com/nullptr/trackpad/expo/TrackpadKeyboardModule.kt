@@ -42,8 +42,8 @@ class TrackpadKeyboardView(context: Context, appContext: AppContext) : ExpoView(
     private var imeVisible = false
     private val input = KeyboardInput(context) { event ->
         when (event) {
-            is InputEvent.Text -> onInput(mapOf("type" to "text", "text" to event.text))
-            is InputEvent.KeyTap -> onInput(mapOf("type" to "keyTap", "key" to event.key.wireName))
+            is InputEvent.Text -> onInput(mapOf("type" to "text", "value" to event.text))
+            is InputEvent.KeyTap -> onInput(mapOf("type" to "keyTap", "value" to event.key.wireName))
         }
         true
     }.apply { isVisible = false }
@@ -99,6 +99,6 @@ class TrackpadKeyboardView(context: Context, appContext: AppContext) : ExpoView(
 
     fun preparePointerPress(id: Int) {
         input.finishBeforePointerPress()
-        onInput(mapOf("type" to "pointerReady", "id" to id))
+        onInput(mapOf("type" to "pointerReady", "value" to id))
     }
 }

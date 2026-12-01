@@ -40,7 +40,10 @@ type LiveKeyboardHandle = {
   tap: (key: KeyboardKey) => Promise<void>;
   preparePointerPress: (id: number) => Promise<void>;
 };
-type LiveKeyboardEvent = KeyboardEvent | { type: 'pointerReady'; id: number };
+type LiveKeyboardEvent =
+  | { type: 'text'; value: string }
+  | { type: 'keyTap'; value: KeyboardKey }
+  | { type: 'pointerReady'; value: number };
 type PendingPointerPress = { id: number; ready: boolean; events: InputEvent[] };
 
 const LiveKeyboard = Platform.OS === 'android' ? requireNativeView<ViewProps & {
@@ -433,9 +436,13 @@ export default function App() {
   }
 
   function handleLiveInput({ nativeEvent }: { nativeEvent: LiveKeyboardEvent }) {
-    if (nativeEvent.type === 'pointerReady') {
-      releasePointerPress(nativeEvent.id);
-    } else if (!connection.current?.send(nativeEvent)) {
+    const { type, value } = nativeEvent;
+    if (type === 'pointerReady') {
+      releasePointerPress(value);
+      return;
+    }
+    const event: KeyboardEvent = type === 'text' ? { type, text: value } : { type, key: value };
+    if (!connection.current?.send(event)) {
       setKeyboardNotice('Input was not sent. Reconnect and type it again.');
     }
   }
