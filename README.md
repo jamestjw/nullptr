@@ -1,9 +1,9 @@
 # Use your Android phone as a trackpad for Linux or macOS
 
 1. Connect your phone and computer to the same Tailscale network.
-2. Install the Android APK from [GitHub Releases](https://github.com/jamestjw/nullptr/releases/latest). If you built the debug APK instead, install it over USB with `adb install -r android/build/outputs/apk/debug/android-debug.apk`.
+2. Install either Android APK from [GitHub Releases](https://github.com/jamestjw/nullptr/releases/latest), or build one locally using the instructions below.
 3. Follow the [macOS installation steps](#start-the-companion-at-login-on-macos) or the [Fedora installation steps](#start-the-companion-at-login-on-fedora). For a manual install, extract the companion archive and run `./nullptr-companion` from Terminal on macOS or an X11 session on Linux.
-4. When the companion shows a pairing code, open **nullptr trackpad** and tap **Scan pairing QR**. You can also enter the address and code shown in the terminal.
+4. When the companion shows a pairing code, open **nullptr trackpad** or **nullptr RN trackpad** and tap **Scan pairing QR**. You can also enter the address and code shown in the terminal.
 
 Keep the companion running while you use the trackpad. Tap to click. Hold and slide to drag. Slide two fingers to scroll, or tap with two fingers to right-click. Open **Settings** to adjust pointer sensitivity or reverse scrolling.
 
@@ -37,13 +37,16 @@ Use these commands to maintain the companion:
 
 If Gatekeeper blocks a companion you downloaded by hand, look for **Open Anyway** under **Privacy & Security** after the first launch attempt. You can also [build the companion from source](#build-both-apps).
 
-## Build both apps
+## Build the apps
 
-Use JDK 17 or 21. Set `ANDROID_HOME` to an Android SDK with platform 35 and build tools 35.0.0.
+For the Kotlin app, use JDK 17 or 21. Set `ANDROID_HOME` to an Android SDK with platform 35 and build tools 35.0.0.
 
 ```sh
 ./gradlew :android:assembleDebug
+adb install -r android/build/outputs/apk/debug/android-debug.apk
 ```
+
+For the React Native app, see the [Android build instructions](react-native/README.md).
 
 Install Go 1.25 or later. On Fedora, install GCC, pkg-config, `libX11-devel`, `libXtst-devel`, and `libxkbcommon-devel`. On macOS, install the Xcode Command Line Tools (`xcode-select --install`). From the project root, run:
 
@@ -72,7 +75,7 @@ Run `./uninstall-companion.sh` to stop the service and remove the binary, servic
 
 ## Publish a release
 
-GitHub Actions builds the Android app and the Linux and macOS companions on pushes to `main` and on pull requests. Download the debug APK and companion from the run's **Artifacts** section. Use the release APK for updates because GitHub Actions can sign debug APKs with a different key on each run.
+GitHub Actions builds both Android apps and the Linux and macOS companions on pushes to `main` and on pull requests. Download `android-debug-apk` for the Kotlin app or `android-react-native-debug-apk` for the React Native app from the run's **Artifacts** section. Use release APKs for updates because GitHub Actions can sign debug APKs with a different key on each run.
 
 To publish a release, push a new `vMAJOR.MINOR.PATCH` tag from `main`. For example:
 
@@ -81,7 +84,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The workflow attaches the signed Android APK, the Linux x86-64 and both macOS companion archives, and `SHA256SUMS.txt` to the GitHub release. Increase the version tag for each release so Android accepts the APK as an update.
+The workflow attaches both signed Android APKs, the Linux x86-64 and both macOS companion archives, and `SHA256SUMS.txt` to the GitHub release. Choose `nullptr-android-v*.apk` for the Kotlin app or `nullptr-android-react-native-v*.apk` for the React Native app. Increase the version tag for each release so Android accepts the APK as an update.
 
 If you installed a debug APK, uninstall it before installing the first release APK, then pair again. Later release APKs install over the previous release and keep your pairing.
 
