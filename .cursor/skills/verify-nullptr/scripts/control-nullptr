@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+run=$(realpath -e "${1:?usage: control-nullptr RUN COMMAND [ARGS...]}")
+shift
+work=$run/work
+proof=$run/proof
+app=com.nullptr.trackpad
+activity=$app/.MainActivity
+avd=$(basename "$run")
+emu_port=${EMU_PORT:-5558}
+port=${COMPANION_PORT:-47823}
+second_port=${SECOND_COMPANION_PORT:-}
+sdk=${ANDROID_EMULATOR_SDK:-${ANDROID_HOME:-}}
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+tm() { tmux -S "$work/tmux" -f /dev/null "$@"; }
+session() {
+    local name=$1
+    shift
+    tm new-session -d -s "$name" -- bash -c 'log=$1; shift; exec "$@" >"$log" 2>&1' \
+        bash "$work/$name.log" "$@"
+}
+device() { "$adb_bin" -s "emulator-$emu_port" "$@"; }
+owns_device() {
+    tm has-session -t '=emulator' 2>/dev/null &&
+        [[ $(device emu avd name 2>/dev/null | tr -d '\r' | head -n 1) == "$avd" ]]
+}
+port_owner() { ss -H -ltnp "sport = :$1"; }
+show_ui() {
+    device shell uiautomator dump /data/local/tmp/nullptr-verify.xml >/dev/null
+    device exec-out cat /data/local/tmp/nullptr-verify.xml
+}
+poll() {
+    local attempts=$1
+    shift
+    for ((i=0; i<attempts; i++)); do
+        if "$@"; then return; fi
+        sleep 1
+    done
+    return 1
+}
+desktop() {
+    DISPLAY=:$(cat "$work/display") XAUTHORITY=$work/Xauthority "$@"
+}
+start_companion() {
+    local name=$1 listener=$2 config=$3
+    shift 3
+    [[ -z $(port_owner "$listener") ]] || die "Companion port $listener is in use."
+    session "$name" env DISPLAY=:"$(cat "$work/display")" XAUTHORITY="$work/Xauthority" \
+        XDG_CONFIG_HOME="$config" "$work/nullptr-companion" \
+        --listen "$(cat "$work/host")" --port "$listener" "$@"
+}
+companion_ready() {
+    local pid name=${1:-companion} listener=${2:-$port}
+    pid=$(tm display-message -p -t "$name:0.0" '#{pane_pid}') &&
+        [[ $(readlink "/proc/$pid/exe") == "$work/nullptr-companion" ]] &&
+        grep -Fq "pid=$pid," <<<"$(port_owner "$listener")" &&
+        [[ $(curl -sS --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' \
+            "http://$(cat "$work/host"):$listener/v1/input") == 401 ]]
+}
+booted() {
+    if ! tm has-session -t '=emulator' 2>/dev/null; then
+        tail -n 25 "$work/emulator.log" >&2
+        die "Emulator exited before boot completed."
+    fi
+    owns_device && [[ $(device shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]] &&
+        device shell cmd package list packages >/dev/null 2>&1
+}
+foreground() {
+    local marker=$1
+    show_ui | grep -F "package=\"$app\"" | grep -Fq "$marker"
+}
+valid_port() { [[ $1 =~ ^[1-9][0-9]{3,4}$ && $1 -ge 1024 && $1 -le 65535 ]]; }
+connected() {
+    local ui=$1 listener active=0
+    local listeners=("$port")
+    if tm has-session -t '=second' 2>/dev/null; then
+        listeners+=("$second_port")
+    fi
+    grep -Fq 'text="Connected · ' <<<"$ui" || return 1
+    for listener in "${listeners[@]}"; do
+        if [[ -n $(ss -Htn state established "sport = :$listener") ]]; then
+            active=$((active + 1))
+        fi
+    done
+    [[ $active == 1 ]]
+}
+cleanup() {
+    if [[ -f $work/device ]]; then
+        read -r emu_port adb_bin < "$work/device"
+        if owns_device; then device emu kill >/dev/null || :; fi
+    fi
+    if [[ -S $work/tmux ]]; then tm kill-server || :; fi
+    if [[ -f $work/owner && $(cat "$work/owner") == "$run" ]]; then
+        rm -rf -- "$work"
+    fi
+}
+
+case ${1:?missing command} in
+    launch)
+        [[ $avd == nullptr-verify.* ]] || die "Use the mktemp command in SKILL.md."
+        [[ -x ${JAVA_HOME:-}/bin/javac && -f ${ANDROID_HOME:-}/platforms/android-35/android.jar ]] ||
+            die "Set JAVA_HOME to JDK 17/21 and ANDROID_HOME to an SDK with platform 35."
+        emulator=$sdk/emulator/emulator
+        image=system-images/android-35/default/x86_64
+        [[ -x $emulator && -f $sdk/$image/system.img ]] || die "Missing API 35 default x86_64 emulator image."
+        adb_bin=$(command -v adb)
+        [[ $emu_port =~ ^[0-9]+$ && $emu_port -ge 5554 && $emu_port -le 5682 && $((emu_port % 2)) == 0 ]] ||
+            die "EMU_PORT must be an even console port from 5554 to 5682."
+        valid_port "$port" || die "Invalid COMPANION_PORT."
+        if [[ -n $second_port ]]; then
+            valid_port "$second_port" || die "Invalid SECOND_COMPANION_PORT."
+            [[ $second_port != "$port" && $second_port != "$emu_port" && $second_port != "$((emu_port+1))" ]] ||
+                die "SECOND_COMPANION_PORT conflicts with another run port."
+        fi
+        [[ $port != "$emu_port" && $port != "$((emu_port+1))" ]] || die "COMPANION_PORT conflicts with the emulator ports."
+        for used_port in "$port" "$emu_port" "$((emu_port + 1))" $second_port; do
+            [[ -z $(port_owner "$used_port") ]] || die "Port $used_port is in use."
+        done
+        host=$(tailscale ip -4)
+        mkdir -m 700 "$work"
+        printf '%s\n' "$run" > "$work/owner"
+        trap 'result=$?; if ((result)); then cleanup; fi' EXIT
+        mkdir -p "$proof" "$work/avd/$avd.avd" "$work/emulator-home" "$work/config"
+        printf '%s\n' "$host" > "$work/host"
+        printf '%s\n' "$port" > "$work/port"
+        printf '%s\n' "$second_port" > "$work/second-port"
+        printf '%s %s\n' "$emu_port" "$adb_bin" > "$work/device"
+        ./gradlew :android:assembleDebug > "$proof/android-build.log" 2>&1
+        (cd companion && CGO_ENABLED=1 go build -o "$work/nullptr-companion" .) > "$proof/companion-build.log" 2>&1
+        sha256sum android/build/outputs/apk/debug/android-debug.apk "$work/nullptr-companion" > "$proof/build.sha256"
+        git rev-parse HEAD > "$proof/revision"
+        touch "$work/Xauthority"
+        cookie=$(mcookie)
+        xauth -f "$work/Xauthority" add :0 . "$cookie"
+        session x11 bash -c 'exec "$1" -displayfd 3 -screen 0 1024x768x24 -nolisten tcp -auth "$2/Xauthority" 3>"$2/display"' \
+            bash "${XVFB:-Xvfb}" "$work"
+        poll 10 test -s "$work/display" || { cat "$work/x11.log" >&2; die "Xvfb did not start."; }
+        xauth -f "$work/Xauthority" add ":$(cat "$work/display")" . "$cookie"
+        desktop xdpyinfo | grep -F 'XTEST' > "$proof/x11-extension.txt"
+        start_companion companion "$port" "$work/config"
+        poll 10 companion_ready || {
+            tm list-panes -a -F '#{session_name} #{pane_pid}' >&2 || :
+            port_owner "$port" >&2
+            sed -n '/^20[0-9][0-9]\//p' "$work/companion.log" >&2
+            die "Companion did not start."
+        }
+        camera=${CAMERA_BACK:-emulated}
+        if [[ $camera == pairing-qr ]]; then
+            awk '/^[# ]+$/ {
+                row = ""; for (i = 1; i <= length($0); i += 2) row = row (substr($0,i,1) == "#" ? "1 " : "0 ");
+                width = length($0) / 2; rows[++height] = row
+            } END {
+                if (!height) exit 1;
+                print "P1"; print width, height;
+                for (i = 1; i <= height; i++) print rows[i]
+            }' "$work/companion.log" |
+                magick pbm:- -scale 380x380 -gravity center -background white -extent 640x480 "$work/pairing.png"
+            camera=imagefile:$work/pairing.png
+        fi
+        cat > "$work/avd/$avd.ini" <<EOF
+path=$work/avd/$avd.avd
+target=android-35
+EOF
+        cat > "$work/avd/$avd.avd/config.ini" <<EOF
+abi.type=x86_64
+hw.cpu.arch=x86_64
+hw.cpu.ncore=2
+hw.keyboard=no
+hw.lcd.density=320
+hw.lcd.height=1920
+hw.lcd.width=1080
+hw.ramSize=2048
+image.sysdir.1=$image/
+tag.id=default
+EOF
+        session emulator env ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" \
+            ANDROID_AVD_HOME="$work/avd" ANDROID_EMULATOR_HOME="$work/emulator-home" \
+            "$emulator" -avd "$avd" -port "$emu_port" -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu software -feature -Vulkan -no-metrics -camera-back "$camera"
+        poll 180 booted || { tail -n 30 "$work/emulator.log" >&2; die "Disposable AVD did not boot."; }
+        device shell wm dismiss-keyguard
+        device install android/build/outputs/apk/debug/android-debug.apk | tee "$proof/install.txt"
+        device shell am start -W -n "$activity" | tee "$proof/launch.txt"
+        poll 10 foreground 'text="Pair a computer"' || die "Fresh pairing UI is not usable."
+        printf 'Ready: %s, %s:%s, X11 :%s\n' "$avd" "$host" "$port" "$(cat "$work/display")"
+        ;;
+    cleanup)
+        cleanup
+        ;;
+    *)
+        read -r emu_port adb_bin < "$work/device"
+        port=$(cat "$work/port")
+        second_port=$(cat "$work/second-port")
+        owns_device || die "The run does not own the selected emulator."
+        shift_command=$1
+        shift
+        case $shift_command in
+            doctor)
+                companion_ready || die "Expected companion build does not own the port or the auth gate did not respond."
+                if tm has-session -t '=second' 2>/dev/null; then
+                    companion_ready second "$second_port" || die "Second companion listener is unhealthy."
+                fi
+                sha256sum --check --status "$proof/build.sha256" || die "Built files changed since launch."
+                remote_apk=$(device shell pm path "$app" | tr -d '\r' | sed -n 's/^package://p')
+                [[ $(device exec-out cat "$remote_apk" | sha256sum | cut -d' ' -f1) == \
+                    $(head -n1 "$proof/build.sha256" | cut -d' ' -f1) ]] || die "Installed APK does not match the build."
+                if connected "$(show_ui)"; then
+                    printf 'Doctor: matching builds, owned listener, authenticated Android session.\n'
+                elif foreground 'text="Pair a computer"' &&
+                    grep -Fq 'expires in 10 minutes)' "$work/companion.log" &&
+                    [[ ! -e $work/config/nullptr/token ]] &&
+                    (( $(date +%s) - $(stat -c %Y "$work/companion.log") < 600 )); then
+                    printf 'Doctor: matching builds, owned listener, fresh pairing form and unconsumed code.\n'
+                else
+                    die "Neither an authenticated Trackpad nor an initial pairing state is visible."
+                fi
+                ;;
+            adb) device "$@" ;;
+            ui) show_ui ;;
+            bounds|tap)
+                bounds=$(show_ui | python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+key, value = sys.argv[1:]
+nodes = [n for n in ET.parse(sys.stdin).iter("node")
+         if n.get("package") == "com.nullptr.trackpad" and n.get(key) == value]
+if len(nodes) != 1:
+    sys.exit(f"Expected one {key}={value!r}; found {len(nodes)}")
+print(" ".join(re.findall(r"\d+", nodes[0].attrib["bounds"])))
+' "$1" "$2")
+                read -r x1 y1 x2 y2 <<< "$bounds"
+                ((x2 > x1 && y2 > y1)) || die "Control has empty bounds."
+                if [[ $shift_command == bounds ]]; then
+                    printf '%s\n' "$bounds"
+                else
+                    device shell input tap "$(((x1+x2)/2))" "$(((y1+y2)/2))"
+                fi
+                ;;
+            capture)
+                [[ ${1:-} =~ ^[a-zA-Z0-9_-]+$ ]] || die "Use a simple evidence label."
+                show_ui > "$proof/$1.xml"
+                device exec-out screencap -p > "$proof/$1.png"
+                ;;
+            desktop) desktop "$@" ;;
+            pairing-line)
+                case ${1:-primary} in
+                    primary) grep -m1 '^Pair at ' "$work/companion.log" ;;
+                    second) grep -m1 '^Pair at ' "$work/second.log" ;;
+                    *) die "Use pairing-line [primary|second]." ;;
+                esac
+                ;;
+            stop-companion)
+                pid=$(tm display-message -p -t 'companion:0.0' '#{pane_pid}')
+                [[ $(readlink "/proc/$pid/exe") == "$work/nullptr-companion" ]] || die "Unexpected companion process."
+                kill -TERM "$pid"
+                poll 10 bash -c '! kill -0 "$1" 2>/dev/null' bash "$pid" || die "Companion did not stop."
+                ;;
+            start-companion)
+                start_companion companion "$port" "$work/config" "$@"
+                poll 10 companion_ready || die "Companion did not restart."
+                ;;
+            start-second)
+                [[ -n $second_port ]] || die "Set SECOND_COMPANION_PORT at launch."
+                mkdir -p "$work/config-second"
+                start_companion second "$second_port" "$work/config-second"
+                poll 10 companion_ready second "$second_port" || die "Second companion did not start."
+                ;;
+            *) die "Unknown command: $shift_command" ;;
+        esac
+        ;;
+esac
