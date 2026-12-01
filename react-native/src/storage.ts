@@ -7,6 +7,7 @@ export type Settings = { sensitivity: number; invertScroll: boolean };
 export type SavedComputer = Computer & { name?: string };
 export type Devices = { computers: SavedComputer[]; selected: string | null };
 
+export const maxSensitivityProgress = 80;
 export const defaultSettings: Settings = { sensitivity: 30, invertScroll: false };
 export const emptyDevices: Devices = { computers: [], selected: null };
 const devicesKey = 'saved-computers';
@@ -64,7 +65,7 @@ export async function load() {
     devices,
     settings: {
       sensitivity: typeof sensitivity === 'number' && Number.isInteger(sensitivity) && sensitivity >= 0 && sensitivity <= 100
-        ? sensitivity : defaultSettings.sensitivity,
+        ? Math.min(sensitivity, maxSensitivityProgress) : defaultSettings.sensitivity,
       invertScroll: 'invertScroll' in saved && saved.invertScroll === true,
     },
   };

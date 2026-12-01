@@ -30,6 +30,8 @@ import androidx.core.view.isVisible
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
+private const val MAX_SENSITIVITY_PROGRESS = 80
+
 class MainActivity : ComponentActivity() {
     private enum class Screen { PAIRING, TRACKPAD, DEVICES, SETTINGS }
 
@@ -447,7 +449,7 @@ class MainActivity : ComponentActivity() {
         val sensitivityValue = label(sensitivityLabel(savedSensitivity), 16, textColor)
         settings.addView(sensitivityValue, spaced(top = 24))
         val slider = SeekBar(this).apply {
-            max = 100
+            max = MAX_SENSITIVITY_PROGRESS
             progress = savedSensitivity
             contentDescription = "Pointer sensitivity"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -541,7 +543,7 @@ class MainActivity : ComponentActivity() {
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
 
-    private fun savedSensitivity() = prefs.getInt("sensitivity", 30).coerceIn(0, 100)
+    private fun savedSensitivity() = prefs.getInt("sensitivity", 30).coerceIn(0, MAX_SENSITIVITY_PROGRESS)
     private fun sensitivityLabel(progress: Int) = "Pointer sensitivity · ${40 + progress * 2}%"
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
     private fun spaced(top: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) }

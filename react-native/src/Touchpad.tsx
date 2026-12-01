@@ -34,6 +34,7 @@ type Gesture =
   | {phase: 'finishing-tap'; finger: Contact; startedAt: number};
 
 const touchSlop = 8;
+const basePointerGain = 2;
 const dragDelay = 420;
 const rightClickTimeout = 300;
 const dotSpacing = 24;
@@ -183,7 +184,7 @@ function createGestureTracker(initialProps: Props, onActiveChange: (active: bool
           cancelDragTimer();
           current.phase = 'move';
         }
-        accumulate(next, current.last, props.sensitivity);
+        accumulate(next, current.last, basePointerGain * props.sensitivity);
         current.last = next;
         break;
       }

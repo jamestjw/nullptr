@@ -28,7 +28,7 @@ import { connect, pair, parsePairingQr } from './src/connection';
 import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
 import type { KeyboardEvent, KeyboardIssue, KeyboardKey } from './src/keyboard';
-import { defaultSettings, emptyDevices, load, saveDevices, saveSettings } from './src/storage';
+import { defaultSettings, emptyDevices, load, maxSensitivityProgress, saveDevices, saveSettings } from './src/storage';
 import type { Devices, SavedComputer, Settings } from './src/storage';
 
 type Screen = 'loading' | 'pairing' | 'trackpad' | 'devices' | 'settings' | 'error';
@@ -360,7 +360,7 @@ function SettingsScreen({
       <Slider
         accessibilityLabel="Pointer sensitivity"
         minimumValue={0}
-        maximumValue={100}
+        maximumValue={maxSensitivityProgress}
         step={1}
         value={settings.sensitivity}
         minimumTrackTintColor={palette.accent}

@@ -11,6 +11,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
 
+private const val BASE_POINTER_GAIN = 2f
+
 class TouchpadView(context: Context, private val send: (InputEvent) -> Unit) : View(context) {
     var sensitivity = 1f
     var invertScroll = false
@@ -143,7 +145,7 @@ class TouchpadView(context: Context, private val send: (InputEvent) -> Unit) : V
                     removeCallbacks(beginDrag)
                     current.phase = Phase.MOVE
                 }
-                accumulate(point, current.last, sensitivity / density)
+                accumulate(point, current.last, BASE_POINTER_GAIN * sensitivity / density)
                 current.last = point
             }
             is Gesture.TwoFingers -> {
