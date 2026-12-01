@@ -18,7 +18,7 @@ static bool cursorLocation(CGPoint *position) {
 }
 
 static void postMouse(CGEventType type, CGPoint position, CGMouseButton button,
-                      int64_t eventNumber, int64_t clicks) {
+                      int64_t eventNumber, int64_t clicks, int32_t dx, int32_t dy) {
 	CGEventRef event = CGEventCreateMouseEvent(NULL, type, position, button);
 	if (!event) {
 		return;
@@ -27,7 +27,10 @@ static void postMouse(CGEventType type, CGPoint position, CGMouseButton button,
 		CGEventSetIntegerValueField(event, kCGMouseEventNumber, eventNumber);
 		CGEventSetIntegerValueField(event, kCGMouseEventClickState, clicks);
 	}
-	CGEventPost(kCGSessionEventTap, event);
+	// Keep the relative motion even when the cursor stops at a screen edge.
+	CGEventSetIntegerValueField(event, kCGMouseEventDeltaX, dx);
+	CGEventSetIntegerValueField(event, kCGMouseEventDeltaY, dy);
+	CGEventPost(kCGHIDEventTap, event);
 	CFRelease(event);
 }
 
@@ -102,11 +105,11 @@ func (d *quartzDriver) Move(dx, dy int) {
 	position.y += C.CGFloat(dy)
 	switch {
 	case d.left.held:
-		C.postMouse(C.kCGEventLeftMouseDragged, position, C.kCGMouseButtonLeft, d.left.eventNumber, d.left.clicks)
+		C.postMouse(C.kCGEventLeftMouseDragged, position, C.kCGMouseButtonLeft, d.left.eventNumber, d.left.clicks, C.int32_t(dx), C.int32_t(dy))
 	case d.right.held:
-		C.postMouse(C.kCGEventRightMouseDragged, position, C.kCGMouseButtonRight, d.right.eventNumber, d.right.clicks)
+		C.postMouse(C.kCGEventRightMouseDragged, position, C.kCGMouseButtonRight, d.right.eventNumber, d.right.clicks, C.int32_t(dx), C.int32_t(dy))
 	default:
-		C.postMouse(C.kCGEventMouseMoved, position, C.kCGMouseButtonLeft, 0, 0)
+		C.postMouse(C.kCGEventMouseMoved, position, C.kCGMouseButtonLeft, 0, 0, C.int32_t(dx), C.int32_t(dy))
 	}
 }
 
@@ -147,7 +150,7 @@ func (d *quartzDriver) Button(button mouseButton, down bool) {
 	} else if !nearPress {
 		state.pressTime = time.Time{}
 	}
-	C.postMouse(event, position, number, state.eventNumber, state.clicks)
+	C.postMouse(event, position, number, state.eventNumber, state.clicks, 0, 0)
 }
 
 var quartzKeys = map[keyboardKey]C.CGKeyCode{
