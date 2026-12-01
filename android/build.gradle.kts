@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.nullptr.trackpad"
     compileSdk = 35
+    sourceSets["main"].java.srcDir(rootProject.file("shared/android/src/main/java"))
 
     defaultConfig {
         applicationId = "com.nullptr.trackpad"
