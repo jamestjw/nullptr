@@ -6,6 +6,36 @@ package main
 #cgo LDFLAGS: -framework CoreGraphics -framework CoreFoundation
 #include <CoreGraphics/CoreGraphics.h>
 #include <Carbon/Carbon.h>
+#include <math.h>
+
+static CGEventSourceRef mouseSource;
+
+static void openMouseSource(void) {
+	mouseSource = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+}
+
+static void closeMouseSource(void) {
+	if (mouseSource) {
+		CFRelease(mouseSource);
+		mouseSource = NULL;
+	}
+}
+
+// Off-screen locations don't register as touching the edge, so the hidden Dock never shows.
+static CGPoint clampToDisplay(CGPoint current, CGPoint target) {
+	CGDirectDisplayID display;
+	uint32_t count = 0;
+	if (CGGetDisplaysWithPoint(target, 1, &display, &count) == kCGErrorSuccess && count > 0) {
+		return target;
+	}
+	if (CGGetDisplaysWithPoint(current, 1, &display, &count) != kCGErrorSuccess || count == 0) {
+		display = CGMainDisplayID();
+	}
+	CGRect bounds = CGDisplayBounds(display);
+	target.x = fmin(fmax(target.x, CGRectGetMinX(bounds)), CGRectGetMaxX(bounds) - 1);
+	target.y = fmin(fmax(target.y, CGRectGetMinY(bounds)), CGRectGetMaxY(bounds) - 1);
+	return target;
+}
 
 static bool cursorLocation(CGPoint *position) {
 	CGEventRef event = CGEventCreate(NULL);
@@ -19,7 +49,7 @@ static bool cursorLocation(CGPoint *position) {
 
 static void postMouse(CGEventType type, CGPoint position, CGMouseButton button,
                       int64_t eventNumber, int64_t clicks, int32_t dx, int32_t dy) {
-	CGEventRef event = CGEventCreateMouseEvent(NULL, type, position, button);
+	CGEventRef event = CGEventCreateMouseEvent(mouseSource, type, position, button);
 	if (!event) {
 		return;
 	}
@@ -93,16 +123,16 @@ func openDriver() (inputDriver, error) {
 	if !C.CGRequestPostEventAccess() {
 		return nil, errors.New("macOS Accessibility permission is required; allow the terminal or nullptr-companion in System Settings > Privacy & Security > Accessibility, then restart the companion")
 	}
+	C.openMouseSource()
 	return &quartzDriver{}, nil
 }
 
 func (d *quartzDriver) Move(dx, dy int) {
-	var position C.CGPoint
-	if !C.cursorLocation(&position) {
+	var current C.CGPoint
+	if !C.cursorLocation(&current) {
 		return
 	}
-	position.x += C.CGFloat(dx)
-	position.y += C.CGFloat(dy)
+	position := C.clampToDisplay(current, C.CGPoint{x: current.x + C.CGFloat(dx), y: current.y + C.CGFloat(dy)})
 	switch {
 	case d.left.held:
 		C.postMouse(C.kCGEventLeftMouseDragged, position, C.kCGMouseButtonLeft, d.left.eventNumber, d.left.clicks, C.int32_t(dx), C.int32_t(dy))
@@ -199,4 +229,6 @@ func (d *quartzDriver) TapKey(key keyboardKey) keyboardIssue {
 	return ""
 }
 
-func (d *quartzDriver) Close() {}
+func (d *quartzDriver) Close() {
+	C.closeMouseSource()
+}
