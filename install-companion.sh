@@ -30,7 +30,7 @@ else
     if [[ $platform == macos-x86_64 && $(sysctl -n sysctl.proc_translated 2>/dev/null) == 1 ]]; then
         platform=macos-arm64
     fi
-    commands+=(shasum)
+    commands+=(shasum launchctl)
     checksum=(shasum -a 256 --check --status)
     stat_args=(-f %Lp)
     mv_args=(-fh)
@@ -116,11 +116,70 @@ install_file() {
 }
 
 if [[ $platform == macos-* ]]; then
-    mkdir -p -- "$bin_dir"
-    install_file "$scratch/nullptr-companion" "$bin_dir/nullptr-companion" 755
-    printf 'Installed nullptr companion %s. Start Tailscale, then run in Terminal:\n  %q\n' \
-        "$tag" "$bin_dir/nullptr-companion"
-    printf '%s\n' 'If prompted, grant Accessibility permission in System Settings, then run the companion again.'
+    domain="gui/$EUID"
+    label=com.nullptr.companion
+    service="$domain/$label"
+    agent_dir="$HOME/Library/LaunchAgents"
+    agent="$agent_dir/$label.plist"
+    token="$HOME/Library/Application Support/nullptr/token"
+    binary="$bin_dir/nullptr-companion"
+    launchctl print "$domain" >/dev/null 2>&1 ||
+        die 'cannot reach the launchd GUI session; run this from Terminal on your Mac'
+
+    cat >"$scratch/$label.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.nullptr.companion</string>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-c</string>
+        <string><![CDATA[
+            [[ -s "$HOME/Library/Application Support/nullptr/token" ]] || exit 0
+            export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            umask 077
+            exec "$HOME/.local/bin/nullptr-companion" >/dev/null 2>>"$HOME/Library/Logs/nullptr-companion.log"
+        ]]></string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+</dict>
+</plist>
+EOF
+
+    mkdir -p -- "$bin_dir" "$agent_dir" "$HOME/Library/Logs"
+    install_file "$scratch/nullptr-companion" "$binary" 755
+    install_file "$scratch/$label.plist" "$agent" 644
+    launchctl enable "$service"
+    if launchctl print "$service" >/dev/null 2>&1; then
+        if [[ $service_changed == true ]]; then
+            launchctl bootout "$service"
+            launchctl bootstrap "$domain" "$agent"
+        elif [[ -s $token ]]; then
+            launchctl kickstart "$service"
+        fi
+    else
+        launchctl bootstrap "$domain" "$agent"
+    fi
+
+    printf 'Installed nullptr companion %s. It starts at macOS login after pairing.\n' "$tag"
+    if [[ ! -s $token ]]; then
+        printf 'Start Tailscale and run %q --pair in Terminal. After pairing, press Ctrl+C and run:\n' "$binary"
+        printf '  launchctl kickstart %s\n' "$service"
+    fi
+    printf '%s\n' 'In System Settings > Privacy & Security > Accessibility, allow the installed binary itself for background input.'
     exit 0
 fi
 

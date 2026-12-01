@@ -2,8 +2,8 @@
 
 1. Connect your phone and computer to the same Tailscale network.
 2. Install the Android APK from [GitHub Releases](https://github.com/jamestjw/nullptr/releases/latest). If you built the debug APK instead, install it over USB with `adb install -r android/build/outputs/apk/debug/android-debug.apk`.
-3. Install the companion using the [macOS](#macos-setup) or [Fedora](#start-the-companion-at-login-on-fedora) instructions below. For a manual install, extract the companion archive and run `./nullptr-companion` from Terminal on macOS or an X11 session on Linux.
-4. Open **nullptr trackpad** and tap **Scan pairing QR**. You can also enter the address and pairing code shown in the terminal.
+3. Follow the [macOS installation steps](#start-the-companion-at-login-on-macos) or the [Fedora installation steps](#start-the-companion-at-login-on-fedora). For a manual install, extract the companion archive and run `./nullptr-companion` from Terminal on macOS or an X11 session on Linux.
+4. When the companion shows a pairing code, open **nullptr trackpad** and tap **Scan pairing QR**. You can also enter the address and code shown in the terminal.
 
 Keep the companion running while you use the trackpad. Tap to click. Hold and slide to drag. Slide two fingers to scroll, or tap with two fingers to right-click. Open **Settings** to adjust pointer sensitivity or reverse scrolling.
 
@@ -15,20 +15,27 @@ On X11, the companion sends characters available in the active layout with an un
 
 The companion listens on TCP port `47822` at its Tailscale IPv4 address. Tailscale encrypts the connection. If the phone cannot connect, check that your tailnet policy and desktop firewall allow the phone to reach that port. To show a new pairing code for a companion you start by hand, restart it with `--pair`.
 
-### macOS setup
+## Start the companion at login on macOS
 
-Use macOS 13 or later. With `jq` installed (for example, `brew install jq`), run from the project root without `sudo`:
+Use macOS 13 or later. Install `jq` with `brew install jq` if you use Homebrew. Start Tailscale.
 
-```sh
-./install-companion.sh
-```
+1. If the companion is running in Terminal, press Ctrl+C to stop that copy.
+2. From the project root, run `./install-companion.sh` without `sudo`. The installer checks the release archive and registers a LaunchAgent for your account.
+3. In **System Settings**, open **Privacy & Security**, then **Accessibility**. Click **+**, press Cmd+Shift+G, and enter `~/.local/bin/nullptr-companion`. Enable the companion in the list so it can send input when it runs in the background.
+4. If you have already paired, skip to step 7. Otherwise, run `~/.local/bin/nullptr-companion --pair` in Terminal. If macOS asks for Accessibility permission for your terminal app, grant it and run the command again.
+5. Scan the pairing QR code in **nullptr trackpad**. After the phone connects, press Ctrl+C in Terminal to stop the pairing session.
+6. Run `launchctl kickstart "gui/$UID/com.nullptr.companion"` to start the background companion.
+7. Run `launchctl print "gui/$UID/com.nullptr.companion"` and look for `state = running`. You can close Terminal once the companion runs in the background.
 
-The installer selects the Apple Silicon or Intel archive from the latest stable release, verifies its checksum, and installs it in `~/.local/bin`. If the stable release has no Mac archive yet, you can download a matching GitHub Actions artifact or build from source.
+At your next login, `launchd` starts the companion and retries if Tailscale is still starting.
 
-- Release binaries are not notarized. If Gatekeeper blocks the downloaded companion, macOS shows **Open Anyway** under **System Settings → Privacy & Security** after the first launch attempt. You can also build the companion from source.
-- Start Tailscale before running the companion. The companion uses `tailscale` on your `PATH` or the CLI inside `/Applications/Tailscale.app`.
-- Run `~/.local/bin/nullptr-companion` from Terminal each time you want to use it. The first run requests permission to post input. Open **System Settings → Privacy & Security → Accessibility**, enable the terminal app or `nullptr-companion` shown in the list, and run it again.
-- To update, stop the companion with Ctrl+C and rerun `./install-companion.sh`. To remove it, stop it and run `./uninstall-companion.sh`. Use `--keep-token` to keep your pairing or `--purge` to delete it from `~/Library/Application Support/nullptr/token`.
+Use these commands to maintain the companion:
+
+- To see recent startup errors, run `tail ~/Library/Logs/nullptr-companion.log`.
+- Run `./install-companion.sh` again to update the companion.
+- Run `./uninstall-companion.sh --keep-token` to remove the companion and keep your pairing. To delete the pairing credential too, use `--purge` instead.
+
+If Gatekeeper blocks a companion you downloaded by hand, look for **Open Anyway** under **Privacy & Security** after the first launch attempt. You can also [build the companion from source](#build-both-apps).
 
 ## Build both apps
 
