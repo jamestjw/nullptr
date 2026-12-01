@@ -2,7 +2,7 @@
 
 1. Connect your phone and computer to the same Tailscale network.
 2. Install the Android APK from [GitHub Releases](https://github.com/jamestjw/nullptr/releases/latest). If you built the debug APK instead, install it over USB with `adb install -r android/build/outputs/apk/debug/android-debug.apk`.
-3. Download and extract the companion archive for your computer. On Linux, run `./nullptr-companion` in an X11 desktop session. On macOS, run it from Terminal in your logged-in desktop session. If you built the companion yourself, run `./companion/build/nullptr-companion`.
+3. Install the companion using the [macOS](#macos-setup) or [Fedora](#start-the-companion-at-login-on-fedora) instructions below. For a manual install, extract the companion archive and run `./nullptr-companion` from Terminal on macOS or an X11 session on Linux.
 4. Open **nullptr trackpad** and tap **Scan pairing QR**. You can also enter the address and pairing code shown in the terminal.
 
 Keep the companion running while you use the trackpad. Tap to click. Hold and slide to drag. Slide two fingers to scroll, or tap with two fingers to right-click. Open **Settings** to adjust pointer sensitivity or reverse scrolling.
@@ -15,11 +15,18 @@ The companion listens on TCP port `47822` at its Tailscale IPv4 address. Tailsca
 
 ### macOS setup
 
-- Use macOS 13 or later. Choose `macos-arm64` for Apple Silicon or `macos-x86_64` for Intel.
+Use macOS 13 or later. With `jq` installed (for example, `brew install jq`), run from the project root without `sudo`:
+
+```sh
+./install-companion.sh
+```
+
+The installer selects the Apple Silicon or Intel archive from the latest stable release, verifies its checksum, and installs it in `~/.local/bin`. If the stable release has no Mac archive yet, you can download a matching GitHub Actions artifact or build from source.
+
 - Release binaries are not notarized. If Gatekeeper blocks the downloaded companion, macOS shows **Open Anyway** under **System Settings → Privacy & Security** after the first launch attempt. You can also build the companion from source.
 - Start Tailscale before running the companion. The companion uses `tailscale` on your `PATH` or the CLI inside `/Applications/Tailscale.app`.
-- The first run requests permission to post input. Open **System Settings → Privacy & Security → Accessibility**, enable the terminal app or `nullptr-companion` shown in the list, and run the companion again.
-- The pairing credential is saved in `~/Library/Application Support/nullptr/token`. Run the companion from Terminal each time you want to use it.
+- Run `~/.local/bin/nullptr-companion` from Terminal each time you want to use it. The first run requests permission to post input. Open **System Settings → Privacy & Security → Accessibility**, enable the terminal app or `nullptr-companion` shown in the list, and run it again.
+- To update, stop the companion with Ctrl+C and rerun `./install-companion.sh`. To remove it, stop it and run `./uninstall-companion.sh`. Use `--keep-token` to keep your pairing or `--purge` to delete it from `~/Library/Application Support/nullptr/token`.
 
 ## Build both apps
 
