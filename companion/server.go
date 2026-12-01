@@ -127,7 +127,11 @@ func (c *companion) input(w http.ResponseWriter, r *http.Request) {
 	if session == nil {
 		return
 	}
-	session.run(c.driver, c.idle)
+	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	connected := time.Now()
+	log.Printf("input websocket connected peer=%s", peer)
+	endReason := session.run(c.driver, c.idle)
+	log.Printf("input websocket disconnected peer=%s duration=%s reason=%q", peer, time.Since(connected).Round(time.Millisecond), endReason)
 	c.mu.Lock()
 	c.active = nil
 	close(session.done)

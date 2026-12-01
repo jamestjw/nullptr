@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -70,8 +71,9 @@ type inputSession struct {
 	done chan struct{}
 }
 
-func (s *inputSession) run(driver inputDriver, idle time.Duration) {
+func (s *inputSession) run(driver inputDriver, idle time.Duration) (endReason string) {
 	held := make(map[mouseButton]bool)
+	endReason = "connection closed"
 	defer func() {
 		for button := range held {
 			driver.Button(button, false)
@@ -83,7 +85,8 @@ func (s *inputSession) run(driver inputDriver, idle time.Duration) {
 	refreshDeadline := func() error {
 		return s.conn.SetReadDeadline(time.Now().Add(idle))
 	}
-	if refreshDeadline() != nil {
+	if err := refreshDeadline(); err != nil {
+		endReason = fmt.Sprintf("set read deadline: %v", err)
 		return
 	}
 	s.conn.SetPongHandler(func(string) error { return refreshDeadline() })
@@ -101,20 +104,30 @@ func (s *inputSession) run(driver inputDriver, idle time.Duration) {
 	for {
 		kind, data, err := s.conn.ReadMessage()
 		if err != nil {
+			if closeErr, ok := err.(*websocket.CloseError); ok {
+				endReason = fmt.Sprintf("peer closed websocket (code %d: %s)", closeErr.Code, closeErr.Text)
+			} else if netErr, ok := err.(interface{ Timeout() bool }); ok && netErr.Timeout() {
+				endReason = "idle timeout"
+			} else {
+				endReason = fmt.Sprintf("read failed: %v", err)
+			}
 			return
 		}
 		if kind != websocket.TextMessage {
 			s.close(websocket.CloseUnsupportedData, "expected JSON text")
+			endReason = "peer sent non-text websocket message"
 			return
 		}
 		var record inputRecord
 		if json.Unmarshal(data, &record) != nil {
 			s.close(websocket.ClosePolicyViolation, "invalid input record")
+			endReason = "peer sent invalid JSON"
 			return
 		}
 		issue, valid := record.apply(driver, held)
 		if !valid {
 			s.close(websocket.ClosePolicyViolation, "invalid input record")
+			endReason = "peer sent invalid input record"
 			return
 		}
 		if issue != "" {
@@ -122,11 +135,17 @@ func (s *inputSession) run(driver inputDriver, idle time.Duration) {
 				Type   string        `json:"type"`
 				Reason keyboardIssue `json:"reason"`
 			}{Type: "keyboardIssue", Reason: issue}
-			if s.conn.SetWriteDeadline(time.Now().Add(writeTimeout)) != nil || s.conn.WriteJSON(notice) != nil {
+			if err := s.conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+				endReason = fmt.Sprintf("set write deadline: %v", err)
+				return
+			}
+			if err := s.conn.WriteJSON(notice); err != nil {
+				endReason = fmt.Sprintf("write keyboard issue: %v", err)
 				return
 			}
 		}
-		if refreshDeadline() != nil {
+		if err := refreshDeadline(); err != nil {
+			endReason = fmt.Sprintf("refresh read deadline: %v", err)
 			return
 		}
 	}
