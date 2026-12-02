@@ -27,6 +27,12 @@ type pairing struct {
 	windowStart time.Time
 }
 
+type pairingPrompt struct {
+	Address string
+	Code    string
+	Expires time.Time
+}
+
 func newPairing() *pairing {
 	return &pairing{code: randomHex(6), expires: time.Now().Add(pairLifetime)}
 }
@@ -37,15 +43,28 @@ func randomHex(size int) string {
 	return hex.EncodeToString(value)
 }
 
-func (p *pairing) print(address string) error {
-	payload := fmt.Sprintf("nullptr://pair?host=%s&code=%s", address, p.code)
+func (p *pairing) prompt(address string) pairingPrompt {
+	return pairingPrompt{Address: address, Code: p.code, Expires: p.expires}
+}
+
+func (p pairingPrompt) print() error {
+	remaining := time.Until(p.Expires)
+	if remaining <= 0 {
+		return errors.New("pairing code expired; run --show-qr again")
+	}
+	duration := remaining.Round(time.Second)
+	expiry := duration.String()
+	if duration == pairLifetime {
+		expiry = "10 minutes"
+	}
+	payload := fmt.Sprintf("nullptr://pair?host=%s&code=%s", p.Address, p.Code)
 	qr, err := qrcode.New(payload, qrcode.Medium)
 	if err != nil {
 		return err
 	}
 	info, err := os.Stdout.Stat()
 	color := err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"
-	fmt.Printf("Pair at %s with code %s (expires in 10 minutes)\n%s\n\n", address, p.code, payload)
+	fmt.Printf("Pair at %s with code %s (expires in %s)\n%s\n\n", p.Address, p.Code, expiry, payload)
 	bitmap := qr.Bitmap()
 	if color {
 		printTerminalQR(bitmap)

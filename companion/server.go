@@ -65,6 +65,18 @@ func inputOriginAllowed(r *http.Request) bool {
 	return !present || (len(origins) == 1 && origins[0] == nativeOrigin)
 }
 
+func (c *companion) currentPairingPrompt(address string) (pairingPrompt, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopping {
+		return pairingPrompt{}, false
+	}
+	if c.pairing == nil || !time.Now().Before(c.pairing.expires) {
+		c.pairing = newPairing()
+	}
+	return c.pairing.prompt(address), true
+}
+
 func (c *companion) pair(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Code string `json:"code"`

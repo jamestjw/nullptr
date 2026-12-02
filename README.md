@@ -13,7 +13,9 @@ Tap **Keyboard** to type into the focused desktop window. If your phone keyboard
 
 On X11, the companion sends characters available in the active layout with an unmodified key or Shift. On macOS it sends Unicode text to the focused app; apps that only accept physical key codes may not handle that text. If **Keyboard** is disabled while the trackpad is connected, update the companion.
 
-The companion listens on TCP port `47822` at its Tailscale IPv4 address. Tailscale encrypts the connection. If the phone cannot connect, check that your tailnet policy and desktop firewall allow the phone to reach that port. To show a new pairing code for a companion you start by hand, restart it with `--pair`.
+The companion listens on TCP port `47822` at its Tailscale IPv4 address. Tailscale encrypts the connection. If the phone cannot connect, check that your tailnet policy and desktop firewall allow the phone to reach that port.
+
+To display a pairing QR while the companion is running, open a terminal on the computer and run `~/.local/bin/nullptr-companion --show-qr`. Use `./nullptr-companion --show-qr` for a manual install, and include `--port` if the companion uses a custom port. The code is valid for up to 10 minutes. Displaying it leaves your current phone connected. To pair a replacement, disconnect the current phone first; completing the pairing replaces the saved credential.
 
 ## Start the companion at login on macOS
 

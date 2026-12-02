@@ -24,10 +24,26 @@ func main() {
 	listen := flag.String("listen", "", "local Tailscale IPv4 address (defaults to tailscale ip -4)")
 	port := flag.Int("port", defaultPort, "TCP port")
 	pair := flag.Bool("pair", false, "issue a new pairing code")
+	showQR := flag.Bool("show-qr", false, "display a pairing QR from the running companion")
 	flag.Parse()
-	if flag.NArg() != 0 || *port < 1 || *port > 65535 {
+	if flag.NArg() != 0 || *port < 1 || *port > 65535 || (*showQR && (*pair || *listen != "")) {
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	if *showQR {
+		path, err := tokenPath()
+		if err != nil {
+			log.Fatal(err)
+		}
+		prompt, err := requestPairingPrompt(path, uint16(*port))
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := prompt.print(); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	if err := run(*listen, uint16(*port), *pair); err != nil {
@@ -64,11 +80,18 @@ func run(listen string, port uint16, forcePair bool) error {
 
 	if token == "" || forcePair {
 		c.pairing = newPairing()
-		if err := c.pairing.print(address.String()); err != nil {
+		if err := c.pairing.prompt(address.String()).print(); err != nil {
 			return err
 		}
 	} else {
 		fmt.Printf("Listening on %s\n", address)
+	}
+
+	closeControl, err := startPairingControl(c, address)
+	if err != nil {
+		log.Printf("local pairing control unavailable: %v", err)
+	} else {
+		defer closeControl()
 	}
 
 	server := &http.Server{
