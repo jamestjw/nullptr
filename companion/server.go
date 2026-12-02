@@ -31,6 +31,7 @@ type companion struct {
 	driver    inputDriver
 	tokenFile string
 	idle      time.Duration
+	magicDNS  string
 
 	mu       sync.Mutex
 	token    string
@@ -74,7 +75,7 @@ func (c *companion) currentPairingPrompt(address string) (pairingPrompt, bool) {
 	if c.pairing == nil || !time.Now().Before(c.pairing.expires) {
 		c.pairing = newPairing()
 	}
-	return c.pairing.prompt(address), true
+	return c.pairing.prompt(address, c.magicDNS), true
 }
 
 func (c *companion) pair(w http.ResponseWriter, r *http.Request) {

@@ -129,9 +129,12 @@ class MainActivity : ComponentActivity() {
             setPairStatus("This isn't a nullptr pairing code.", error = true)
             return
         }
-        addressField.setText(address.toString())
+        val magicDNS = uri.getQueryParameter("dns")?.let { name ->
+            TailnetAddress.parse("$name:${address.port}")?.takeIf { it.isMagicDNS }
+        }
+        addressField.setText((magicDNS ?: address).toString())
         codeField.setText(code)
-        pair()
+        submitPairing(address.takeIf { magicDNS != null && !it.isMagicDNS })
     }
 
     private fun showPairing(address: String? = null, fromTrackpad: Boolean = false) {
@@ -162,7 +165,7 @@ class MainActivity : ComponentActivity() {
         form.addView(scan, spaced(top = 18))
         form.addView(label("Or enter the details manually", 15, muted), spaced(top = 16))
         addressField = EditText(this).apply {
-            hint = "100.x.x.x:47822"
+            hint = "computer.tailnet.ts.net"
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setText(address)
@@ -188,17 +191,19 @@ class MainActivity : ComponentActivity() {
         form.requestFocus()
     }
 
-    private fun pair() {
+    private fun pair() = submitPairing()
+
+    private fun submitPairing(fallback: TailnetAddress? = null) {
         val address = TailnetAddress.parse(addressField.text.toString())
         val code = codeField.text.toString().trim()
         if (address == null || !validCode(code)) {
-            setPairStatus("Enter a Tailscale IPv4 address and the 12-character pairing code.", error = true)
+            setPairStatus("Enter a MagicDNS name or Tailscale IPv4 address and the 12-character pairing code.", error = true)
             return
         }
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(root.windowToken, 0)
         setPairStatus("Pairing with $address…")
         setPairingEnabled(false)
-        connection.pair(address, code) { result ->
+        connection.pair(address, code, fallback) { result ->
             setPairingEnabled(true)
             result.onSuccess { computer ->
                 computers.pair(computer)

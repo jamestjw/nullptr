@@ -145,13 +145,13 @@ function PairingScreen({
     operation.current = true;
     try {
       Keyboard.dismiss();
-      const details = qr === undefined ? { address, code } : parsePairingQr(qr);
+      const details = qr === undefined ? { address, code, fallback: undefined } : parsePairingQr(qr);
       if (qr !== undefined) {
         setAddress(details.address);
         setCode(details.code);
       }
       setStatus({ kind: 'pairing', message: `Pairing with ${details.address.trim()}…` });
-      const computer = await pair(details.address, details.code);
+      const computer = await pair(details.address, details.code, details.fallback);
       await onPaired(computer);
     } catch (error) {
       setStatus({
@@ -207,7 +207,7 @@ function PairingScreen({
           editable={!busy}
           keyboardType="url"
           onChangeText={setAddress}
-          placeholder="100.x.x.x:47822"
+          placeholder="computer.tailnet.ts.net"
           placeholderTextColor={palette.muted}
           style={styles.input}
           value={address}

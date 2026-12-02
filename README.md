@@ -3,7 +3,7 @@
 1. Connect your phone and computer to the same Tailscale network.
 2. Install either Android APK from [GitHub Releases](https://github.com/jamestjw/nullptr/releases/latest), or build one locally using the instructions below.
 3. Follow the [macOS installation steps](#start-the-companion-at-login-on-macos) or the [Fedora installation steps](#start-the-companion-at-login-on-fedora). For a manual install, extract the companion archive and run `./nullptr-companion` from Terminal on macOS or an X11 session on Linux.
-4. When the companion shows a pairing code, open **nullptr trackpad** or **nullptr RN trackpad** and tap **Scan pairing QR**. You can also enter the address and code shown in the terminal.
+4. When the companion shows a pairing code, open **nullptr trackpad** or **nullptr RN trackpad** and tap **Scan pairing QR**. The QR prefers MagicDNS when available and includes the Tailscale IPv4 address as a fallback. For manual pairing, enter the MagicDNS name or Tailscale IPv4 address and the code shown in the terminal. Add `:port` if the companion uses a nondefault port.
 
 Keep the companion running while you use the trackpad. Tap to click. Hold and slide to drag. Slide two fingers to scroll, or tap with two fingers to right-click. Open **Settings** to adjust pointer sensitivity or reverse scrolling.
 

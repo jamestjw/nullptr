@@ -3,10 +3,12 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,9 +30,41 @@ type pairing struct {
 }
 
 type pairingPrompt struct {
-	Address string
-	Code    string
-	Expires time.Time
+	Address  string
+	MagicDNS string `json:",omitempty"`
+	Code     string
+	Expires  time.Time
+}
+
+var magicDNSLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func tailscaleMagicDNS() string {
+	output, err := tailscaleOutput("status", "--json", "--peers=false")
+	if err != nil {
+		return ""
+	}
+	return parseMagicDNS(output)
+}
+
+func parseMagicDNS(output []byte) string {
+	var status struct {
+		Self           struct{ DNSName string }
+		CurrentTailnet struct{ MagicDNSEnabled bool }
+	}
+	if json.Unmarshal(output, &status) != nil || !status.CurrentTailnet.MagicDNSEnabled {
+		return ""
+	}
+	name := strings.ToLower(strings.TrimSuffix(status.Self.DNSName, "."))
+	labels := strings.Split(name, ".")
+	if len(name) > 253 || len(labels) < 4 || !strings.HasSuffix(name, ".ts.net") {
+		return ""
+	}
+	for _, label := range labels {
+		if !magicDNSLabel.MatchString(label) {
+			return ""
+		}
+	}
+	return name
 }
 
 func newPairing() *pairing {
@@ -43,8 +77,8 @@ func randomHex(size int) string {
 	return hex.EncodeToString(value)
 }
 
-func (p *pairing) prompt(address string) pairingPrompt {
-	return pairingPrompt{Address: address, Code: p.code, Expires: p.expires}
+func (p *pairing) prompt(address, magicDNS string) pairingPrompt {
+	return pairingPrompt{Address: address, MagicDNS: magicDNS, Code: p.code, Expires: p.expires}
 }
 
 func (p pairingPrompt) print() error {
@@ -58,13 +92,19 @@ func (p pairingPrompt) print() error {
 		expiry = "10 minutes"
 	}
 	payload := fmt.Sprintf("nullptr://pair?host=%s&code=%s", p.Address, p.Code)
+	magicDNSHint := ""
+	if p.MagicDNS != "" {
+		payload += "&dns=" + p.MagicDNS
+		_, port, _ := strings.Cut(p.Address, ":")
+		magicDNSHint = fmt.Sprintf(" · MagicDNS: %s:%s", p.MagicDNS, port)
+	}
 	qr, err := qrcode.New(payload, qrcode.Medium)
 	if err != nil {
 		return err
 	}
 	info, err := os.Stdout.Stat()
 	color := err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("TERM") != "dumb"
-	fmt.Printf("Pair at %s with code %s (expires in %s)\n%s\n\n", p.Address, p.Code, expiry, payload)
+	fmt.Printf("Pair at %s with code %s (expires in %s)%s\n%s\n\n", p.Address, p.Code, expiry, magicDNSHint, payload)
 	bitmap := qr.Bitmap()
 	if color {
 		printTerminalQR(bitmap)

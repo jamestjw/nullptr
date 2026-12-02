@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -13,24 +14,44 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.io.IOException
+import java.net.InetAddress
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 class TailnetAddress private constructor(val host: String, val port: Int) {
+    val isMagicDNS: Boolean get() = host.any { it !in '0'..'9' && it != '.' }
+
     override fun toString() = "$host:$port"
 
     companion object {
+        private val ipv4Octet = Regex("0|[1-9][0-9]{0,2}")
+        private val dnsLabel = Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+        private val portPattern = Regex("[0-9]{1,5}")
+
         fun parse(text: String): TailnetAddress? {
             val parts = text.trim().split(':')
             if (parts.size !in 1..2) return null
-            val octets = parts[0].split('.').map {
-                if (!it.matches(Regex("0|[1-9][0-9]{0,2}"))) return null
-                it.toInt()
+            val port = if (parts.size == 1) 47822 else {
+                if (!portPattern.matches(parts[1])) return null
+                parts[1].toInt()
             }
-            if (octets.size != 4 || octets.any { it > 255 }) return null
-            if (octets[0] != 100 || octets[1] !in 64..127) return null
-            val port = if (parts.size == 1) 47822 else parts[1].toIntOrNull() ?: return null
-            return if (port in 1..65535) TailnetAddress(parts[0], port) else null
+            if (port !in 1..65535) return null
+            val host = parts[0].lowercase()
+            if (host.all { it in '0'..'9' || it == '.' }) {
+                val octets = host.split('.').map {
+                    if (!ipv4Octet.matches(it)) return null
+                    it.toInt()
+                }
+                if (octets.size != 4 || octets.any { it > 255 }) return null
+                if (octets[0] != 100 || octets[1] !in 64..127) return null
+                return TailnetAddress(host, port)
+            }
+            val name = host.removeSuffix(".")
+            val labels = name.split('.')
+            if (name.length > 253 || labels.any { !dnsLabel.matches(it) }) return null
+            if (labels.size != 1 && (labels.size < 4 || !name.endsWith(".ts.net"))) return null
+            return TailnetAddress(name, port)
         }
     }
 }
@@ -56,6 +77,13 @@ class TrackpadConnection(
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                Dns.SYSTEM.lookup(hostname).filter {
+                    val bytes = it.address
+                    bytes.size == 4 && bytes[0].toInt() == 100 && bytes[1].toInt() in 64..127
+                }.ifEmpty { throw UnknownHostException("No Tailscale IPv4 address for $hostname") }
+        })
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -72,7 +100,12 @@ class TrackpadConnection(
     private var retryDelay = 500L
     private val retry = Runnable { open() }
 
-    fun pair(address: TailnetAddress, code: String, onResult: (Result<PairedComputer>) -> Unit) {
+    fun pair(
+        address: TailnetAddress,
+        code: String,
+        fallback: TailnetAddress? = null,
+        onResult: (Result<PairedComputer>) -> Unit,
+    ) {
         cancelPair()
         val body = JSONObject().put("code", code).toString()
             .toRequestBody("application/json".toMediaType())
@@ -81,6 +114,12 @@ class TrackpadConnection(
         pairing = call
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, error: IOException) {
+                if (error is UnknownHostException && fallback != null) {
+                    main.post {
+                        if (pairing === call) pair(fallback, code, onResult = onResult)
+                    }
+                    return
+                }
                 deliver(Result.failure(IOException("Could not reach $address. Check Tailscale on both devices.")))
             }
 

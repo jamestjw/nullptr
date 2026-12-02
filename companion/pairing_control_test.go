@@ -13,6 +13,7 @@ import (
 
 func TestLivePairingPromptPreservesInputUntilReplacement(t *testing.T) {
 	server, c, driver := startTestServer(t, nil, inputTimeout, "100.65.0.1:6123")
+	c.magicDNS = "computer.tailnet.ts.net"
 	address := netip.MustParseAddrPort("100.64.1.2:47823")
 	closeControl, err := startPairingControl(c, address)
 	if err != nil {
@@ -32,11 +33,13 @@ func TestLivePairingPromptPreservesInputUntilReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prompt.Address != address.String() || prompt.Code == "" || !time.Now().Before(prompt.Expires) {
+	if prompt.Address != address.String() || prompt.MagicDNS != c.magicDNS ||
+		prompt.Code == "" || !time.Now().Before(prompt.Expires) {
 		t.Fatal("expected a live pairing code for the companion's address")
 	}
 	again, err := requestPairingPrompt(c.tokenFile, address.Port())
-	if err != nil || again.Address != prompt.Address || again.Code != prompt.Code || !again.Expires.Equal(prompt.Expires) {
+	if err != nil || again.Address != prompt.Address || again.MagicDNS != prompt.MagicDNS ||
+		again.Code != prompt.Code || !again.Expires.Equal(prompt.Expires) {
 		t.Fatalf("expected the same unexpired pairing prompt: %v", err)
 	}
 

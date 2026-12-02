@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["TailnetDNSModule"]
+  },
+  "android": {
+    "modules": ["com.nullptr.trackpad.expo.TailnetDNSModule"]
+  }
+}

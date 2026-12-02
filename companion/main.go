@@ -76,11 +76,11 @@ func run(listen string, port uint16, forcePair bool) error {
 		return err
 	}
 	defer driver.Close()
-	c := &companion{driver: driver, tokenFile: path, token: token, idle: inputTimeout}
+	c := &companion{driver: driver, tokenFile: path, token: token, idle: inputTimeout, magicDNS: tailscaleMagicDNS()}
 
 	if token == "" || forcePair {
 		c.pairing = newPairing()
-		if err := c.pairing.prompt(address.String()).print(); err != nil {
+		if err := c.pairing.prompt(address.String(), c.magicDNS).print(); err != nil {
 			return err
 		}
 	} else {
@@ -125,15 +125,7 @@ func run(listen string, port uint16, forcePair bool) error {
 }
 
 func tailscaleAddress(requested string, port uint16) (netip.AddrPort, error) {
-	deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cli := "tailscale"
-	if runtime.GOOS == "darwin" {
-		if _, err := exec.LookPath(cli); errors.Is(err, exec.ErrNotFound) {
-			cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-		}
-	}
-	output, err := exec.CommandContext(deadline, cli, "ip", "-4").Output()
+	output, err := tailscaleOutput("ip", "-4")
 	if err != nil {
 		return netip.AddrPort{}, fmt.Errorf("detect local Tailscale IPv4: %w", err)
 	}
@@ -148,4 +140,16 @@ func tailscaleAddress(requested string, port uint16) (netip.AddrPort, error) {
 		}
 	}
 	return netip.AddrPortFrom(local, port), nil
+}
+
+func tailscaleOutput(args ...string) ([]byte, error) {
+	deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cli := "tailscale"
+	if runtime.GOOS == "darwin" {
+		if _, err := exec.LookPath(cli); errors.Is(err, exec.ErrNotFound) {
+			cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+		}
+	}
+	return exec.CommandContext(deadline, cli, args...).Output()
 }

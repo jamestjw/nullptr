@@ -1,3 +1,4 @@
+import { requireOptionalNativeModule } from 'expo';
 import { fetch } from 'expo/fetch';
 import type { InputEvent } from './Touchpad';
 import { parseKeyboardIssue } from './keyboard';
@@ -11,14 +12,37 @@ export type ConnectionStatus =
 const nativeOrigin = 'https://nullptr.invalid';
 const codePattern = /^[0-9a-f]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{32,128}$/;
+const ipv4Pattern = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
+const dnsLabel = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const dns = requireOptionalNativeModule<{ lookupIPv4(host: string): Promise<string[]> }>('TailnetDNS');
+
+function isTailnetIPv4(host: string): boolean {
+  const match = ipv4Pattern.exec(host);
+  return match !== null && Number(match[2]) <= 255 && Number(match[3]) <= 255;
+}
 
 export function parseAddress(raw: string): string | null {
-  const match = /^(100)\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})(?::(\d{1,5}))?$/.exec(raw.trim());
+  const match = /^([^:\s]+)(?::(\d{1,5}))?$/.exec(raw.trim());
   if (!match) return null;
-  const [, first, second, third, fourth, rawPort] = match;
+  const [, rawHost, rawPort] = match;
   const port = rawPort ? Number(rawPort) : 47822;
-  if (Number(third) > 255 || Number(fourth) > 255 || port < 1 || port > 65535) return null;
-  return `${first}.${second}.${third}.${fourth}:${port}`;
+  if (port < 1 || port > 65535) return null;
+  if (isTailnetIPv4(rawHost)) return `${rawHost}:${port}`;
+  if (/^[\d.]+$/.test(rawHost)) return null;
+  const host = rawHost.toLowerCase().replace(/\.$/, '');
+  const labels = host.split('.');
+  if (host.length > 253 || !labels.every(label => dnsLabel.test(label))) return null;
+  if (labels.length !== 1 && (labels.length < 4 || !host.endsWith('.ts.net'))) return null;
+  return `${host}:${port}`;
+}
+
+async function resolveAddress(address: string): Promise<string> {
+  const [host, port] = address.split(':');
+  if (isTailnetIPv4(host)) return address;
+  // Use the checked IP for HTTP and WebSocket so neither can resolve the name again.
+  const ip = (await dns?.lookupIPv4(host))?.find(isTailnetIPv4);
+  if (!ip) throw new Error(`No Tailscale IPv4 address for ${host}.`);
+  return `${ip}:${port}`;
 }
 
 export function parsePairingQr(data: string) {
@@ -28,6 +52,12 @@ export function parsePairingQr(data: string) {
     const code = url.searchParams.get('code') ?? '';
     if (url.protocol === 'nullptr:' && url.host === 'pair' && !url.username && !url.password &&
         address && codePattern.test(code)) {
+      const [host, port] = address.split(':');
+      const name = url.searchParams.get('dns');
+      const preferred = name && parseAddress(`${name}:${port}`);
+      if (preferred && isTailnetIPv4(host) && !isTailnetIPv4(preferred.split(':')[0])) {
+        return { address: preferred, code, fallback: address };
+      }
       return { address, code };
     }
   } catch {}
@@ -61,15 +91,23 @@ async function request(address: string, path: string, init: Parameters<typeof fe
   }
 }
 
-export async function pair(rawAddress: string, rawCode: string): Promise<Computer> {
-  const address = parseAddress(rawAddress);
+export async function pair(rawAddress: string, rawCode: string, fallback?: string): Promise<Computer> {
+  let address = parseAddress(rawAddress);
   const code = rawCode.trim();
   if (!address || !codePattern.test(code)) {
-    throw new Error('Enter a Tailscale IPv4 address and the 12-character pairing code.');
+    throw new Error('Enter a MagicDNS name or Tailscale IPv4 address and the 12-character pairing code.');
+  }
+  let endpoint: string;
+  try {
+    endpoint = await resolveAddress(address);
+  } catch {
+    if (!fallback) throw new Error(`Could not resolve ${address}. Check Tailscale and MagicDNS.`);
+    address = fallback;
+    endpoint = await resolveAddress(fallback);
   }
   let response;
   try {
-    response = await request(address, '/v1/status', undefined);
+    response = await request(endpoint, '/v1/status', undefined);
   } catch {
     throw new Error(`Could not reach ${address}. Check Tailscale on both devices.`);
   }
@@ -77,7 +115,7 @@ export async function pair(rawAddress: string, rawCode: string): Promise<Compute
     throw new Error('Update the companion on your computer before pairing.');
   }
   try {
-    response = await request(address, '/v1/pair', {
+    response = await request(endpoint, '/v1/pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code }),
@@ -133,7 +171,9 @@ export function connect(
   async function open() {
     onStatus({ kind: 'CONNECTING' });
     try {
-      const response = await request(computer.address, '/v1/status', { headers });
+      const endpoint = await resolveAddress(computer.address);
+      if (stopped) return;
+      const response = await request(endpoint, '/v1/status', { headers });
       if (stopped) return;
       if (response.status === 401 || response.status === 403) {
         onStatus({ kind: 'UNPAIRED' });
@@ -147,7 +187,7 @@ export function connect(
         retry();
         return;
       }
-      const current = new WebSocket(`ws://${computer.address}/v1/input`, undefined, {
+      const current = new WebSocket(`ws://${endpoint}/v1/input`, undefined, {
         headers: { ...headers, Origin: nativeOrigin },
       });
       socket = current;
