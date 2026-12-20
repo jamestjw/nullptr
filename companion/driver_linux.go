@@ -6,6 +6,7 @@ package main
 #cgo pkg-config: x11 xtst xkbcommon
 #include <X11/XKBlib.h>
 #include <X11/extensions/XTest.h>
+#include <X11/XF86keysym.h>
 #include <X11/keysym.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -160,6 +161,21 @@ func (d *x11Driver) TapKey(key keyboardKey) keyboardIssue {
 	d.tap(code)
 	C.XFlush(d.display)
 	return ""
+}
+
+var x11MediaKeys = map[mediaKey]C.KeySym{
+	volumeUpKey:   C.XF86XK_AudioRaiseVolume,
+	volumeDownKey: C.XF86XK_AudioLowerVolume,
+	muteKey:       C.XF86XK_AudioMute,
+}
+
+func (d *x11Driver) TapMediaKey(key mediaKey) {
+	code := C.XKeysymToKeycode(d.display, x11MediaKeys[key])
+	if code == 0 {
+		return
+	}
+	d.tap(code)
+	C.XFlush(d.display)
 }
 
 func (d *x11Driver) tap(code C.KeyCode) {

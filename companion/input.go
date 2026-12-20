@@ -39,6 +39,23 @@ func (key keyboardKey) valid() bool {
 	}
 }
 
+type mediaKey string
+
+const (
+	volumeUpKey   mediaKey = "volumeUp"
+	volumeDownKey mediaKey = "volumeDown"
+	muteKey       mediaKey = "mute"
+)
+
+func (key mediaKey) valid() bool {
+	switch key {
+	case volumeUpKey, volumeDownKey, muteKey:
+		return true
+	default:
+		return false
+	}
+}
+
 type keyboardIssue string
 
 const (
@@ -53,6 +70,7 @@ type inputDriver interface {
 	Button(button mouseButton, down bool)
 	TypeText(text string) keyboardIssue
 	TapKey(key keyboardKey) keyboardIssue
+	TapMediaKey(key mediaKey)
 	Close()
 }
 
@@ -63,7 +81,7 @@ type inputRecord struct {
 	Button mouseButton `json:"button"`
 	Down   *bool       `json:"down"`
 	Text   string      `json:"text"`
-	Key    keyboardKey `json:"key"`
+	Key    string      `json:"key"`
 }
 
 type inputSession struct {
@@ -207,10 +225,15 @@ func (r inputRecord) apply(driver inputDriver, held map[mouseButton]bool) (keybo
 		}
 		return driver.TypeText(r.Text), true
 	case "keyTap":
-		if !r.Key.valid() {
+		if !keyboardKey(r.Key).valid() {
 			return "", false
 		}
-		return driver.TapKey(r.Key), true
+		return driver.TapKey(keyboardKey(r.Key)), true
+	case "mediaKey":
+		if !mediaKey(r.Key).valid() {
+			return "", false
+		}
+		driver.TapMediaKey(mediaKey(r.Key))
 	default:
 		return "", false
 	}

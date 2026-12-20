@@ -23,6 +23,7 @@ const (
 	writeTimeout   = time.Second
 	nativeOrigin   = "https://nullptr.invalid"
 	keyboardHeader = "X-Nullptr-Keyboard"
+	mediaHeader    = "X-Nullptr-Media"
 )
 
 var tailnet = netip.MustParsePrefix("100.64.0.0/10")
@@ -157,6 +158,7 @@ func (c *companion) status(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if c.inputAuthorized(w, r) {
 		w.Header().Set(keyboardHeader, "1")
+		w.Header().Set(mediaHeader, "1")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -176,7 +178,7 @@ func (c *companion) upgrade(w http.ResponseWriter, r *http.Request) *inputSessio
 		return nil
 	}
 	upgrader := websocket.Upgrader{HandshakeTimeout: writeTimeout, CheckOrigin: inputOriginAllowed}
-	conn, err := upgrader.Upgrade(w, r, http.Header{keyboardHeader: {"1"}})
+	conn, err := upgrader.Upgrade(w, r, http.Header{keyboardHeader: {"1"}, mediaHeader: {"1"}})
 	if err != nil {
 		return nil
 	}
