@@ -594,7 +594,10 @@ export default function App() {
     <SafeAreaProvider style={styles.root}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView style={styles.root} behavior="padding">
-        <SafeAreaView style={styles.content} edges={liveKeyboardOpen ? ['top', 'left', 'right'] : undefined}>
+        <SafeAreaView
+          style={[styles.content, liveKeyboardOpen && styles.typingContent]}
+          edges={liveKeyboardOpen ? ['top', 'left', 'right'] : undefined}
+        >
           {settingsError && <Text style={styles.error}>Could not save trackpad settings.</Text>}
           {screen === 'error' && <Text style={styles.error}>Could not load the saved trackpad settings.</Text>}
           {screen === 'pairing' && (
@@ -648,7 +651,7 @@ export default function App() {
                   </Text>
                 </>
               )}
-              <View style={styles.pad}>
+              <View style={[styles.pad, liveKeyboardOpen && styles.typingPad]}>
                 <Touchpad
                   enabled={status.kind === 'CONNECTED'}
                   sensitivity={0.4 + settings.sensitivity / 50}
@@ -730,11 +733,12 @@ export default function App() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: palette.background },
   content: { flex: 1, paddingHorizontal: 20, paddingVertical: 16, gap: 10 },
+  typingContent: { paddingVertical: 8, gap: 8 },
   form: { gap: 14, paddingBottom: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   keyboardRows: { gap: 6 },
   keyboardRow: { flexDirection: 'row', gap: 6 },
-  keyboardKey: { flex: 1, paddingHorizontal: 4 },
+  keyboardKey: { flex: 1, minHeight: 44, paddingHorizontal: 4 },
   heading: { flexGrow: 1, flexShrink: 1 },
   brand: { color: palette.accent, fontSize: 12, fontWeight: '700' },
   title: { color: palette.text, fontSize: 28, fontWeight: '700', marginTop: 4 },
@@ -769,4 +773,5 @@ const styles = StyleSheet.create({
   primaryText: { color: palette.background, fontWeight: '700' },
   dimmed: { opacity: 0.6 },
   pad: { flex: 1, marginTop: 4 },
+  typingPad: { marginTop: 0 },
 });

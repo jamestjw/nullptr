@@ -28,6 +28,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -247,7 +248,7 @@ class MainActivity : ComponentActivity() {
     private fun showTrackpad() {
         screen = Screen.TRACKPAD
         navigationBack.isEnabled = false
-        buildRoot()
+        buildRoot(imeVerticalPadding = 8)
         val trackpadRoot = root
         fun acceptsInput() = foregroundActivity && screen == Screen.TRACKPAD && root === trackpadRoot
         val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -290,6 +291,8 @@ class MainActivity : ComponentActivity() {
         fun keyRow(keys: List<KeyboardKey>, leadingButton: Button? = null) = LinearLayout(this).apply {
             isBaselineAligned = false
             fun addKeyButton(button: Button) {
+                button.minHeight = dp(44)
+                button.minimumHeight = dp(44)
                 button.setPadding(dp(4), 0, dp(4), 0)
                 addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
                     if (isNotEmpty()) marginStart = dp(6)
@@ -326,6 +329,9 @@ class MainActivity : ComponentActivity() {
             if (root !== trackpadRoot) return@setOnApplyWindowInsetsListener insets
             val wasVisible = imeVisible
             imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (wasVisible != imeVisible) {
+                pad.updateLayoutParams<LinearLayout.LayoutParams> { topMargin = if (imeVisible) 0 else dp(14) }
+            }
             if (wasVisible && !imeVisible) closeKeyboard(commit = true)
             header.isVisible = !imeVisible
             status.isVisible = !imeVisible
@@ -514,7 +520,7 @@ class MainActivity : ComponentActivity() {
         status.setTextColor(if (ready) accent else muted)
     }
 
-    private fun buildRoot() {
+    private fun buildRoot(imeVerticalPadding: Int = 16) {
         if (::keyboardNotice.isInitialized) keyboardNotice.removeCallbacks(expireKeyboardNotice)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -525,7 +531,10 @@ class MainActivity : ComponentActivity() {
                     WindowInsetsCompat.Type.systemBars() or
                         WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
                 )
-                view.setPadding(edges.left + dp(20), edges.top + dp(16), edges.right + dp(20), edges.bottom + dp(16))
+                val verticalPadding = dp(if (insets.isVisible(WindowInsetsCompat.Type.ime())) imeVerticalPadding else 16)
+                view.setPadding(
+                    edges.left + dp(20), edges.top + verticalPadding, edges.right + dp(20), edges.bottom + verticalPadding,
+                )
                 insets
             }
         }
