@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -50,6 +51,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var pairAgain: Button
     private lateinit var keyboardInput: KeyboardInput
     private lateinit var keyboardButton: Button
+    private lateinit var muteButton: Button
+    private lateinit var gestureHelp: TextView
     private lateinit var keyboardControls: ViewSwitcher
     private lateinit var keyboardNotice: TextView
     private val expireKeyboardNotice = Runnable { keyboardNotice.isVisible = false }
@@ -62,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private var screen = Screen.PAIRING
     private var pairingReturn = Screen.DEVICES
     private var foregroundActivity = false
+    private val heldVolumeKeys = mutableSetOf<Int>()
     private val navigationBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when (screen) {
@@ -109,6 +113,23 @@ class MainActivity : ComponentActivity() {
         connection.dispose()
         super.onDestroy()
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val key = MediaKey.entries.find { it.keyCode == event.keyCode }
+            ?: return super.dispatchKeyEvent(event)
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (controlsComputerVolume()) {
+                heldVolumeKeys += event.keyCode
+                connection.send(InputEvent.Media(key))
+                return true
+            }
+            KeyEvent.ACTION_UP -> if (heldVolumeKeys.remove(event.keyCode)) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun controlsComputerVolume() = foregroundActivity && screen == Screen.TRACKPAD &&
+        connection.status == TrackpadConnection.Status.CONNECTED && connection.capabilities.media
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("screen", screen.name)
@@ -274,7 +295,7 @@ class MainActivity : ComponentActivity() {
         pad.sensitivity = 0.4f + savedSensitivity() / 50f
         pad.invertScroll = prefs.getBoolean("invertScroll", false)
         root.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(14) })
-        val gestureHelp = label("Tap to click · Hold to drag · Two fingers to scroll or right-click", 13, muted)
+        gestureHelp = label("", 13, muted)
         root.addView(gestureHelp, spaced(top = 10))
         keyboardInput = KeyboardInput(this) { event ->
             acceptsInput() && connection.sendKeyboard(event)
@@ -286,6 +307,9 @@ class MainActivity : ComponentActivity() {
             trackpadKeyboard.show()
             keyboardControls.displayedChild = 1
         }
+        muteButton = button("Mute") {
+            if (acceptsInput()) connection.send(InputEvent.Media(MediaKey.MUTE))
+        }.apply { contentDescription = "Mute computer" }
         val desktopKeys = listOf(KeyboardKey.ESCAPE, KeyboardKey.TAB, KeyboardKey.BACKSPACE, KeyboardKey.ENTER)
         val directionKeys = listOf(KeyboardKey.LEFT, KeyboardKey.UP, KeyboardKey.DOWN, KeyboardKey.RIGHT)
         fun keyRow(keys: List<KeyboardKey>, leadingButton: Button? = null) = LinearLayout(this).apply {
@@ -315,7 +339,10 @@ class MainActivity : ComponentActivity() {
         }
         keyboardControls = ViewSwitcher(this).apply {
             setMeasureAllChildren(false)
-            addView(keyboardButton, -2, -2)
+            addView(LinearLayout(this@MainActivity).apply {
+                addView(keyboardButton)
+                addView(muteButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            }, -2, -2)
             addView(keyRows, -1, -2)
         }
         root.addView(keyboardControls, spaced(top = 8))
@@ -500,19 +527,24 @@ class MainActivity : ComponentActivity() {
         if (pad.isEnabled && !ready) pad.reset()
         pad.isEnabled = ready
         pad.invalidate()
-        val keyboardReady = ready && connection.supportsKeyboard
+        val keyboardReady = ready && connection.capabilities.keyboard
+        val mediaReady = ready && connection.capabilities.media
         if (!keyboardReady) {
             closeKeyboard(commit = false)
             keyboardNotice.removeCallbacks(expireKeyboardNotice)
             expireKeyboardNotice.run()
         }
         keyboardButton.isEnabled = keyboardReady
+        muteButton.isEnabled = mediaReady
+        gestureHelp.text = "Tap to click · Hold to drag · Two fingers to scroll or right-click" +
+            if (mediaReady) " · Volume buttons control the computer" else ""
+        val outdated = listOfNotNull("Keyboard".takeUnless { keyboardReady }, "volume control".takeUnless { mediaReady })
         val target = computers.active?.displayName
         status.text = when (state) {
             TrackpadConnection.Status.IDLE -> "Saved computer · $target"
             TrackpadConnection.Status.CONNECTING -> "Connecting to $target…"
-            TrackpadConnection.Status.CONNECTED -> if (keyboardReady) "Connected · $target"
-                else "Connected · $target\nUpdate the companion to use Keyboard."
+            TrackpadConnection.Status.CONNECTED -> if (outdated.isEmpty()) "Connected · $target"
+                else "Connected · $target\nUpdate the companion to use ${outdated.joinToString(" and ")}."
             TrackpadConnection.Status.RETRYING -> "Connection lost · $target\nRetrying…"
             TrackpadConnection.Status.UNPAIRED -> "Pairing expired or was replaced · $target"
         }
