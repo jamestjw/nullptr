@@ -20,6 +20,7 @@ import {
   TextInput,
   View,
   type ViewProps,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Touchpad from './src/Touchpad';
@@ -46,6 +47,9 @@ type LiveKeyboardEvent =
   | { type: 'pointerReady'; value: number };
 type PendingPointerPress = { id: number; ready: boolean; events: InputEvent[] };
 
+const desktopKeys: KeyboardKey[] = ['escape', 'tab', 'backspace', 'enter'];
+const directionKeys: KeyboardKey[] = ['left', 'up', 'down', 'right'];
+
 const LiveKeyboard = Platform.OS === 'android' ? requireNativeView<ViewProps & {
   ref: React.Ref<LiveKeyboardHandle>;
   active: boolean;
@@ -68,12 +72,14 @@ function Button({
   primary = false,
   disabled = false,
   accessibilityLabel = label,
+  style,
 }: {
   label: string;
   onPress: () => void;
   primary?: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
+  style?: ViewStyle;
 }) {
   return (
     <Pressable
@@ -84,6 +90,7 @@ function Button({
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
+        style,
         primary && styles.primary,
         (pressed || disabled) && styles.dimmed,
       ]}
@@ -404,6 +411,7 @@ export default function App() {
   const label = computer?.name ?? address;
   const wantsConnection = screen === 'trackpad' || screen === 'settings' || screen === 'devices';
   const keyboardReady = status.kind === 'CONNECTED' && status.keyboard;
+  const liveKeyboardOpen = !!LiveKeyboard && keyboardOpen && keyboardReady;
 
   const setLiveKeyboard = useCallback((view: LiveKeyboardHandle | null) => {
     liveKeyboard.current = view;
@@ -454,6 +462,18 @@ export default function App() {
     } else {
       connection.current?.send({ type: 'keyTap', key });
     }
+  }
+
+  function renderSpecialKey(key: KeyboardKey) {
+    return (
+      <Button
+        key={key}
+        label={specialKeys[key]}
+        accessibilityLabel={key}
+        onPress={() => tapSpecialKey(key)}
+        style={keyboardOpen ? styles.keyboardKey : undefined}
+      />
+    );
   }
 
   function sendDraft() {
@@ -574,7 +594,7 @@ export default function App() {
     <SafeAreaProvider style={styles.root}>
       <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView style={styles.root} behavior="padding">
-        <SafeAreaView style={styles.content}>
+        <SafeAreaView style={styles.content} edges={liveKeyboardOpen ? ['top', 'left', 'right'] : undefined}>
           {settingsError && <Text style={styles.error}>Could not save trackpad settings.</Text>}
           {screen === 'error' && <Text style={styles.error}>Could not load the saved trackpad settings.</Text>}
           {screen === 'pairing' && (
@@ -616,14 +636,18 @@ export default function App() {
           )}
           {screen === 'trackpad' && (
             <>
-              <View style={styles.row}>
-                <Heading title="Trackpad" />
-                <Button label="Devices" onPress={() => setScreen('devices')} />
-                <Button label="Settings" onPress={() => setScreen('settings')} />
-              </View>
-              <Text accessibilityLiveRegion="polite" style={[styles.muted, status.kind === 'CONNECTED' && styles.connected]}>
-                {statusText[status.kind]}
-              </Text>
+              {!liveKeyboardOpen && (
+                <>
+                  <View style={styles.row}>
+                    <Heading title="Trackpad" />
+                    <Button label="Devices" onPress={() => setScreen('devices')} />
+                    <Button label="Settings" onPress={() => setScreen('settings')} />
+                  </View>
+                  <Text accessibilityLiveRegion="polite" style={[styles.muted, status.kind === 'CONNECTED' && styles.connected]}>
+                    {statusText[status.kind]}
+                  </Text>
+                </>
+              )}
               <View style={styles.pad}>
                 <Touchpad
                   enabled={status.kind === 'CONNECTED'}
@@ -632,31 +656,41 @@ export default function App() {
                   send={sendPointer}
                 />
               </View>
-              <Text style={styles.hint}>Tap to click · Hold to drag · Two fingers to scroll or right-click</Text>
-              <View style={styles.row}>
-                <Button
-                  label={keyboardOpen ? 'Hide keyboard' : 'Keyboard'}
-                  disabled={!keyboardReady}
-                  onPress={() => setKeyboardOpen(!keyboardOpen)}
-                />
-                {keyboardReady && (
-                  <ScrollView
-                    horizontal
-                    accessibilityLabel="Special keys"
-                    keyboardShouldPersistTaps="always"
-                    contentContainerStyle={styles.row}
-                  >
-                    {(Object.keys(specialKeys) as KeyboardKey[]).map(key => (
-                      <Button
-                        key={key}
-                        label={specialKeys[key]}
-                        accessibilityLabel={key}
-                        onPress={() => tapSpecialKey(key)}
-                      />
-                    ))}
-                  </ScrollView>
-                )}
-              </View>
+              {!liveKeyboardOpen && (
+                <Text style={styles.hint}>Tap to click · Hold to drag · Two fingers to scroll or right-click</Text>
+              )}
+              {keyboardOpen && keyboardReady ? (
+                <View style={styles.keyboardRows}>
+                  <View style={styles.keyboardRow}>{desktopKeys.map(renderSpecialKey)}</View>
+                  <View style={styles.keyboardRow}>
+                    <Button
+                      label="Hide"
+                      accessibilityLabel="Hide keyboard"
+                      onPress={() => setKeyboardOpen(false)}
+                      style={styles.keyboardKey}
+                    />
+                    {directionKeys.map(renderSpecialKey)}
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.row}>
+                  <Button
+                    label="Keyboard"
+                    disabled={!keyboardReady}
+                    onPress={() => setKeyboardOpen(true)}
+                  />
+                  {keyboardReady && (
+                    <ScrollView
+                      horizontal
+                      accessibilityLabel="Special keys"
+                      keyboardShouldPersistTaps="always"
+                      contentContainerStyle={styles.row}
+                    >
+                      {(Object.keys(specialKeys) as KeyboardKey[]).map(renderSpecialKey)}
+                    </ScrollView>
+                  )}
+                </View>
+              )}
               {LiveKeyboard && keyboardReady && (
                 <LiveKeyboard
                   ref={setLiveKeyboard}
@@ -698,6 +732,9 @@ const styles = StyleSheet.create({
   content: { flex: 1, paddingHorizontal: 20, paddingVertical: 16, gap: 10 },
   form: { gap: 14, paddingBottom: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  keyboardRows: { gap: 6 },
+  keyboardRow: { flexDirection: 'row', gap: 6 },
+  keyboardKey: { flex: 1, paddingHorizontal: 4 },
   heading: { flexGrow: 1, flexShrink: 1 },
   brand: { color: palette.accent, fontSize: 12, fontWeight: '700' },
   title: { color: palette.text, fontSize: 28, fontWeight: '700', marginTop: 4 },
