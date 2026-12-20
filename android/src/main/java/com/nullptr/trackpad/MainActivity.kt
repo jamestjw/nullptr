@@ -15,18 +15,20 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.ViewSwitcher
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isNotEmpty
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -48,7 +50,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var pairAgain: Button
     private lateinit var keyboardInput: KeyboardInput
     private lateinit var keyboardButton: Button
-    private lateinit var specialKeys: HorizontalScrollView
+    private lateinit var keyboardControls: ViewSwitcher
     private lateinit var keyboardNotice: TextView
     private val expireKeyboardNotice = Runnable { keyboardNotice.isVisible = false }
     private lateinit var addressField: EditText
@@ -246,7 +248,7 @@ class MainActivity : ComponentActivity() {
     private fun showTrackpad() {
         screen = Screen.TRACKPAD
         navigationBack.isEnabled = false
-        buildRoot()
+        buildRoot(imeVerticalPadding = 8)
         val trackpadRoot = root
         fun acceptsInput() = foregroundActivity && screen == Screen.TRACKPAD && root === trackpadRoot
         val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -279,45 +281,57 @@ class MainActivity : ComponentActivity() {
         }.apply { isVisible = false }
         val trackpadKeyboard = keyboardInput
         root.addView(keyboardInput, LinearLayout.LayoutParams(1, 1))
-        val keyboardRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        specialKeys = HorizontalScrollView(this).apply {
-            isVisible = false
-            isScrollbarFadingEnabled = false
-            contentDescription = "Special keys. Scroll for more."
-            addView(LinearLayout(this@MainActivity).apply {
-                KeyboardKey.entries.forEach { key ->
-                    addView(button(key.label) { trackpadKeyboard.tap(key) }.apply {
-                        contentDescription = key.wireName.replaceFirstChar { it.uppercase() }
-                        minWidth = dp(48)
-                        minimumWidth = dp(48)
-                        setPadding(dp(10), 0, dp(10), 0)
-                    }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
-                }
-            })
-        }
-        var imeVisible = false
         keyboardButton = button("Keyboard") {
             if (!acceptsInput()) return@button
-            if (trackpadKeyboard.isVisible) {
-                closeKeyboard(commit = true)
-            } else {
-                specialKeys.isVisible = true
-                keyboardInput.show()
-                keyboardButton.text = "Hide"
+            trackpadKeyboard.show()
+            keyboardControls.displayedChild = 1
+        }
+        val desktopKeys = listOf(KeyboardKey.ESCAPE, KeyboardKey.TAB, KeyboardKey.BACKSPACE, KeyboardKey.ENTER)
+        val directionKeys = listOf(KeyboardKey.LEFT, KeyboardKey.UP, KeyboardKey.DOWN, KeyboardKey.RIGHT)
+        fun keyRow(keys: List<KeyboardKey>, leadingButton: Button? = null) = LinearLayout(this).apply {
+            isBaselineAligned = false
+            fun addKeyButton(button: Button) {
+                button.minHeight = dp(44)
+                button.minimumHeight = dp(44)
+                button.setPadding(dp(4), 0, dp(4), 0)
+                addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (isNotEmpty()) marginStart = dp(6)
+                })
+            }
+            leadingButton?.let(::addKeyButton)
+            keys.forEach { key ->
+                addKeyButton(button(key.label) { trackpadKeyboard.tap(key) }.apply {
+                    contentDescription = key.wireName.replaceFirstChar { it.uppercase() }
+                })
             }
         }
-        keyboardRow.addView(keyboardButton)
-        keyboardRow.addView(specialKeys, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(keyboardRow, spaced(top = 8))
+        val hideButton = button("Hide") {
+            if (acceptsInput()) closeKeyboard(commit = true)
+        }
+        val keyRows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(keyRow(desktopKeys))
+            addView(keyRow(directionKeys, leadingButton = hideButton), spaced(top = 6))
+        }
+        keyboardControls = ViewSwitcher(this).apply {
+            setMeasureAllChildren(false)
+            addView(keyboardButton, -2, -2)
+            addView(keyRows, -1, -2)
+        }
+        root.addView(keyboardControls, spaced(top = 8))
         keyboardNotice = label("", 13, Color.rgb(255, 205, 142)).apply {
             isVisible = false
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         root.addView(keyboardNotice, spaced(top = 6))
-        ViewCompat.setOnApplyWindowInsetsListener(keyboardRow) { _, insets ->
+        var imeVisible = false
+        ViewCompat.setOnApplyWindowInsetsListener(keyboardControls) { _, insets ->
             if (root !== trackpadRoot) return@setOnApplyWindowInsetsListener insets
             val wasVisible = imeVisible
             imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (wasVisible != imeVisible) {
+                pad.updateLayoutParams<LinearLayout.LayoutParams> { topMargin = if (imeVisible) 0 else dp(14) }
+            }
             if (wasVisible && !imeVisible) closeKeyboard(commit = true)
             header.isVisible = !imeVisible
             status.isVisible = !imeVisible
@@ -331,8 +345,7 @@ class MainActivity : ComponentActivity() {
     private fun closeKeyboard(commit: Boolean) {
         if (!keyboardInput.isVisible) return
         keyboardInput.dismiss(commit)
-        specialKeys.isVisible = false
-        keyboardButton.text = "Keyboard"
+        keyboardControls.displayedChild = 0
     }
 
     private fun showKeyboardIssue(issue: TrackpadConnection.KeyboardIssue) {
@@ -507,7 +520,7 @@ class MainActivity : ComponentActivity() {
         status.setTextColor(if (ready) accent else muted)
     }
 
-    private fun buildRoot() {
+    private fun buildRoot(imeVerticalPadding: Int = 16) {
         if (::keyboardNotice.isInitialized) keyboardNotice.removeCallbacks(expireKeyboardNotice)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -518,7 +531,10 @@ class MainActivity : ComponentActivity() {
                     WindowInsetsCompat.Type.systemBars() or
                         WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime(),
                 )
-                view.setPadding(edges.left + dp(20), edges.top + dp(16), edges.right + dp(20), edges.bottom + dp(16))
+                val verticalPadding = dp(if (insets.isVisible(WindowInsetsCompat.Type.ime())) imeVerticalPadding else 16)
+                view.setPadding(
+                    edges.left + dp(20), edges.top + verticalPadding, edges.right + dp(20), edges.bottom + verticalPadding,
+                )
                 insets
             }
         }

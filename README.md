@@ -9,7 +9,7 @@ Keep the companion running while you use the trackpad. Tap to click. Hold and sl
 
 Open **Devices** on the trackpad to pair another computer, rename a saved computer, or switch to it. The app remembers your selection and sends input to one computer at a time.
 
-Tap **Keyboard** to type into the focused desktop window. If your phone keyboard shows a word in its suggestion bar, press Space or pick the suggestion to send it. Swipe the row above the keyboard for Backspace, Enter, Tab, Escape, and the arrow keys.
+Tap **Keyboard** to type into the focused desktop window. If your phone keyboard shows a word in its suggestion bar, press Space or pick the suggestion to send it. When the phone keyboard opens in either Android app, tap Esc, Tab, Backspace, Enter, or an arrow key in the two rows above it. Tap **Hide** to close the keyboard.
 
 On X11, the companion sends characters available in the active layout with an unmodified key or Shift. On macOS it sends Unicode text to the focused app; apps that only accept physical key codes may not handle that text. If **Keyboard** is disabled while the trackpad is connected, update the companion.
 

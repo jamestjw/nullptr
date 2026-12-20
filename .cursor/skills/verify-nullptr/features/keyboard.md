@@ -1,6 +1,6 @@
 # Type into the desktop from the phone
 
-Open the Android IME and type into a focused desktop window. Send edits and navigation using the special-keys strip, and hide the keyboard when finished.
+Open the Android IME and type into a focused desktop window. Use the two rows above the IME to send special keys. Hide the keyboard when finished.
 
 ## Sub-features
 
@@ -11,7 +11,7 @@ Open the Android IME and type into a focused desktop window. Send edits and navi
 ## How to get to it (user POV)
 
 - Focus a desktop window, open the connected Android Trackpad and tap `Keyboard`.
-- Use the phone's on-screen keyboard or the row labeled `Special keys. Scroll for more.` Tap `Hide` or dismiss the IME with Android Back.
+- Use the phone's on-screen keyboard or tap a special key directly in the two rows above it. Tap `Hide` or dismiss the IME with Android Back.
 
 ## Driving it with ADB and UIAutomator
 
@@ -19,7 +19,7 @@ Preconditions: connected Trackpad with enabled `Keyboard`, a working on-screen I
 
 - **Focus a real desktop receiver.** In an additional terminal run `v desktop xterm -T nullptr-verify-keyboard -e sh -c 'stty -echo; cat > "$1"' sh "$proof/received.txt"`. In the original terminal run `v desktop xdotool search --name '^nullptr-verify-keyboard$' windowfocus`. For an event-level key check, run `v desktop stdbuf -oL xev -event keyboard -name nullptr-verify-keys > "$proof/keys.txt"` in a separate terminal, then focus it with `v desktop xdotool search --name '^nullptr-verify-keys$' windowfocus`.
 - **Type and commit.** With xterm focused, use `v tap text Keyboard`. Type `test` on the visible Android IME and tap Space. Use `v adb shell screenrecord /sdcard/nullptr-keyboard.mp4` in a separate terminal while recording taps from current IME bounds (use the screenshot for unlabeled IME keys). Check composition with a suggestion-capable IME: type another word and choose the visible suggestion. Confirm the displayed IME's chosen text arrives at the desktop. End with `v tap content-desc Enter`. Stop screenrecord with Ctrl+C, then `v adb pull /sdcard/nullptr-keyboard.mp4 "$proof/keyboard.mp4"`. Inspect the saved bytes with `od -An -tc "$proof/received.txt"`; the line begins `test ` and includes the accepted suggestion.
-- **Use special keys.** With `xev` focused, use `v tap content-desc Backspace`, `v tap content-desc Enter`, `v tap content-desc Tab`, and `v tap content-desc Escape`. Swipe horizontally within the current bounds from `v bounds content-desc 'Special keys. Scroll for more.'` to expose `Left`, `Right`, `Up`, and `Down`, then tap each by `content-desc`. Verify their corresponding keysym press/release in `keys.txt`.
+- **Use special keys.** With `xev` focused, use `v tap content-desc Escape`, `v tap content-desc Tab`, `v tap content-desc Backspace`, and `v tap content-desc Enter` in the top row. Tap `Left`, `Up`, `Down`, and `Right` by `content-desc` in the row beside `Hide`. Verify their corresponding keysym press/release in `keys.txt`.
 - **Close the IME.** Start composing text again with xterm focused, tap `v tap text Hide`, reopen and repeat with `v adb shell input keyevent KEYCODE_BACK`; use Enter after each to flush the xterm line. Confirm the composed text arrived and the `Keyboard` button and Trackpad header return. Stop only your observer terminals with Ctrl+C.
 
 ## Gotchas
