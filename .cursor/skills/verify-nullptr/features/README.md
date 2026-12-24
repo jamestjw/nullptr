@@ -20,4 +20,5 @@ Read the matching journey before interacting with the app. Each mapped entry poi
 - [Reconnect](reconnect.md) — phone app and companion restarts without re-pairing.
 - [Trackpad gestures](gestures.md) — move, click, drag, right-click, and scroll.
 - [Remote keyboard](keyboard.md) — IME text and special keys in the focused desktop window.
+- [Volume control](volume.md) — phone volume buttons and Mute send the desktop's volume keys.
 - [Settings](settings.md) — sensitivity, inverted scroll, and persistence.
