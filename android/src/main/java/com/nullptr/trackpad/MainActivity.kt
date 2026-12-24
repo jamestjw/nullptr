@@ -114,19 +114,16 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = MediaKey.entries.find { it.keyCode == event.keyCode }
-            ?: return super.dispatchKeyEvent(event)
-        when (event.action) {
-            KeyEvent.ACTION_DOWN -> if (controlsComputerVolume()) {
-                heldVolumeKeys += event.keyCode
-                connection.send(InputEvent.Media(key))
-                return true
-            }
-            KeyEvent.ACTION_UP -> if (heldVolumeKeys.remove(event.keyCode)) return true
-        }
-        return super.dispatchKeyEvent(event)
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val key = MediaKey.entries.find { it.keyCode == keyCode }
+        if (key == null || !controlsComputerVolume()) return super.onKeyDown(keyCode, event)
+        heldVolumeKeys += keyCode
+        connection.send(InputEvent.Media(key))
+        return true
     }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        heldVolumeKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
 
     private fun controlsComputerVolume() = foregroundActivity && screen == Screen.TRACKPAD &&
         connection.status == TrackpadConnection.Status.CONNECTED && connection.capabilities.media
