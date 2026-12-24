@@ -3,13 +3,16 @@ import { fetch } from 'expo/fetch';
 import type { InputEvent } from './Touchpad';
 import { parseKeyboardIssue } from './keyboard';
 import type { KeyboardEvent, KeyboardIssue } from './keyboard';
+import type { MediaEvent } from './media';
 
 export type Computer = { address: string; token: string };
+type Capabilities = { keyboard: boolean; media: boolean };
 export type ConnectionStatus =
-  | { kind: 'CONNECTED'; keyboard: boolean }
+  | ({ kind: 'CONNECTED' } & Capabilities)
   | { kind: 'IDLE' | 'CONNECTING' | 'RETRYING' | 'UNPAIRED' | 'UPDATE_REQUIRED' };
 
 const nativeOrigin = 'https://nullptr.invalid';
+const unsupported: Capabilities = { keyboard: false, media: false };
 const codePattern = /^[0-9a-f]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const ipv4Pattern = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
@@ -85,7 +88,11 @@ async function request(address: string, path: string, init: Parameters<typeof fe
     const body: unknown = init?.method === 'POST' && response.status === 200
       ? await response.json().catch(() => null)
       : null;
-    return { status: response.status, body, keyboard: response.headers.get('X-Nullptr-Keyboard') === '1' };
+    const capabilities: Capabilities = {
+      keyboard: response.headers.get('X-Nullptr-Keyboard') === '1',
+      media: response.headers.get('X-Nullptr-Media') === '1',
+    };
+    return { status: response.status, body, capabilities };
   } finally {
     clearTimeout(timeout);
   }
@@ -149,13 +156,13 @@ export function connect(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let retryDelay = 500;
-  let keyboard = false;
+  let capabilities = unsupported;
 
   function closeSocket() {
     const previous = socket;
     socket = undefined;
     if (!previous) return;
-    keyboard = false;
+    capabilities = unsupported;
     previous.onopen = previous.onclose = previous.onerror = previous.onmessage = null;
     previous.close();
   }
@@ -196,11 +203,11 @@ export function connect(
         if (socket !== current) return;
         clearTimeout(timer);
         retryDelay = 500;
-        keyboard = response.keyboard;
-        onStatus({ kind: 'CONNECTED', keyboard });
+        capabilities = response.capabilities;
+        onStatus({ kind: 'CONNECTED', ...capabilities });
       };
       current.onmessage = event => {
-        if (socket !== current || !keyboard) return;
+        if (socket !== current || !capabilities.keyboard) return;
         const issue = parseKeyboardIssue(event.data);
         if (issue) onKeyboardIssue(issue);
       };
@@ -214,9 +221,10 @@ export function connect(
 
   void open();
   return {
-    send(event: InputEvent | KeyboardEvent): boolean {
+    send(event: InputEvent | KeyboardEvent | MediaEvent): boolean {
       if (socket?.readyState !== WebSocket.OPEN) return false;
-      if ((event.type === 'text' || event.type === 'keyTap') && !keyboard) return false;
+      if ((event.type === 'text' || event.type === 'keyTap') && !capabilities.keyboard) return false;
+      if (event.type === 'mediaKey' && !capabilities.media) return false;
       try {
         socket.send(JSON.stringify(event));
         return true;

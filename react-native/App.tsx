@@ -29,6 +29,7 @@ import { connect, pair, parsePairingQr } from './src/connection';
 import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
 import type { KeyboardEvent, KeyboardIssue, KeyboardKey } from './src/keyboard';
+import { listenToVolumeKeys } from './src/media';
 import { defaultSettings, emptyDevices, load, maxSensitivityProgress, saveDevices, saveSettings } from './src/storage';
 import type { Devices, SavedComputer, Settings } from './src/storage';
 
@@ -411,6 +412,7 @@ export default function App() {
   const label = computer?.name ?? address;
   const wantsConnection = screen === 'trackpad' || screen === 'settings' || screen === 'devices';
   const keyboardReady = status.kind === 'CONNECTED' && status.keyboard;
+  const mediaReady = status.kind === 'CONNECTED' && status.media;
   const liveKeyboardOpen = !!LiveKeyboard && keyboardOpen && keyboardReady;
 
   const setLiveKeyboard = useCallback((view: LiveKeyboardHandle | null) => {
@@ -555,6 +557,13 @@ export default function App() {
   }, [screen, keyboardReady]);
 
   useEffect(() => {
+    if (screen !== 'trackpad' || !mediaReady) return;
+    return listenToVolumeKeys(key => {
+      connection.current?.send({ type: 'mediaKey', key });
+    });
+  }, [screen, mediaReady]);
+
+  useEffect(() => {
     if (!keyboardNotice) return;
     const timeout = setTimeout(() => setKeyboardNotice(null), 5000);
     return () => clearTimeout(timeout);
@@ -581,10 +590,12 @@ export default function App() {
     return () => back.remove();
   }, [screen]);
 
+  const outdated = [!keyboardReady && 'Keyboard', !mediaReady && 'volume control'].filter(Boolean);
   const statusText: Record<ConnectionStatus['kind'], string> = {
     IDLE: label ? `Saved computer · ${label}` : 'No computer paired',
     CONNECTING: `Connecting to ${label}…`,
-    CONNECTED: `Connected · ${label}${keyboardReady ? '' : ' · Trackpad only'}`,
+    CONNECTED: outdated.length ? `Connected · ${label}\nUpdate the companion to use ${outdated.join(' and ')}.`
+      : `Connected · ${label}`,
     RETRYING: 'Connection lost. Retrying…',
     UNPAIRED: 'Pairing expired or was replaced. Pair again.',
     UPDATE_REQUIRED: 'Update the companion on your computer.',
@@ -660,7 +671,10 @@ export default function App() {
                 />
               </View>
               {!liveKeyboardOpen && (
-                <Text style={styles.hint}>Tap to click · Hold to drag · Two fingers to scroll or right-click</Text>
+                <Text style={styles.hint}>
+                  Tap to click · Hold to drag · Two fingers to scroll or right-click
+                  {mediaReady && ' · Volume buttons control the computer'}
+                </Text>
               )}
               {keyboardOpen && keyboardReady ? (
                 <View style={styles.keyboardRows}>
@@ -681,6 +695,12 @@ export default function App() {
                     label="Keyboard"
                     disabled={!keyboardReady}
                     onPress={() => setKeyboardOpen(true)}
+                  />
+                  <Button
+                    label="Mute"
+                    accessibilityLabel="Mute computer"
+                    disabled={!mediaReady}
+                    onPress={() => connection.current?.send({ type: 'mediaKey', key: 'mute' })}
                   />
                   {keyboardReady && (
                     <ScrollView
