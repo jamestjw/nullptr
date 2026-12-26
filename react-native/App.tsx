@@ -29,7 +29,7 @@ import { connect, pair, parsePairingQr } from './src/connection';
 import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
 import type { KeyboardEvent, KeyboardIssue, KeyboardKey } from './src/keyboard';
-import { listenToVolumeKeys } from './src/media';
+import type { MediaKey } from './src/media';
 import { defaultSettings, emptyDevices, load, maxSensitivityProgress, saveDevices, saveSettings } from './src/storage';
 import type { Devices, SavedComputer, Settings } from './src/storage';
 
@@ -98,6 +98,74 @@ function Button({
     >
       <Text style={[styles.buttonText, primary && styles.primaryText]}>{label}</Text>
     </Pressable>
+  );
+}
+
+function VolumeSegment({
+  label,
+  accessibilityLabel,
+  disabled,
+  repeats,
+  onPress,
+}: {
+  label: string;
+  accessibilityLabel: string;
+  disabled: boolean;
+  repeats: boolean;
+  onPress: () => void;
+}) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const repeated = useRef(false);
+  const press = useRef(onPress);
+  press.current = onPress;
+  const stop = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
+  useEffect(() => stop, [stop]);
+  useEffect(() => {
+    if (disabled) stop();
+  }, [disabled, stop]);
+
+  function start() {
+    repeated.current = false;
+    const schedule = (delay: number) => {
+      timer.current = setTimeout(() => {
+        repeated.current = true;
+        press.current();
+        schedule(150);
+      }, delay);
+    };
+    schedule(400);
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPressIn={repeats ? start : undefined}
+      onPressOut={repeats ? stop : undefined}
+      onPress={() => {
+        if (!repeated.current) onPress();
+      }}
+      style={({ pressed }) => [styles.volumeSegment, (pressed || disabled) && styles.dimmed]}
+    >
+      <Text style={styles.buttonText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function VolumeControls({ disabled, send }: { disabled: boolean; send: (key: MediaKey) => void }) {
+  return (
+    <View style={styles.volumeControls}>
+      <VolumeSegment label="−" accessibilityLabel="Volume down" disabled={disabled} repeats onPress={() => send('volumeDown')} />
+      <View style={styles.volumeDivider} />
+      <VolumeSegment label="Mute" accessibilityLabel="Mute computer" disabled={disabled} repeats={false} onPress={() => send('mute')} />
+      <View style={styles.volumeDivider} />
+      <VolumeSegment label="+" accessibilityLabel="Volume up" disabled={disabled} repeats onPress={() => send('volumeUp')} />
+    </View>
   );
 }
 
@@ -557,13 +625,6 @@ export default function App() {
   }, [screen, keyboardReady]);
 
   useEffect(() => {
-    if (screen !== 'trackpad' || !mediaReady) return;
-    return listenToVolumeKeys(key => {
-      connection.current?.send({ type: 'mediaKey', key });
-    });
-  }, [screen, mediaReady]);
-
-  useEffect(() => {
     if (!keyboardNotice) return;
     const timeout = setTimeout(() => setKeyboardNotice(null), 5000);
     return () => clearTimeout(timeout);
@@ -671,10 +732,7 @@ export default function App() {
                 />
               </View>
               {!liveKeyboardOpen && (
-                <Text style={styles.hint}>
-                  Tap to click · Hold to drag · Two fingers to scroll or right-click
-                  {mediaReady && ' · Volume buttons control the computer'}
-                </Text>
+                <Text style={styles.hint}>Tap to click · Hold to drag · Two fingers to scroll or right-click</Text>
               )}
               {keyboardOpen && keyboardReady ? (
                 <View style={styles.keyboardRows}>
@@ -696,11 +754,9 @@ export default function App() {
                     disabled={!keyboardReady}
                     onPress={() => setKeyboardOpen(true)}
                   />
-                  <Button
-                    label="Mute"
-                    accessibilityLabel="Mute computer"
+                  <VolumeControls
                     disabled={!mediaReady}
-                    onPress={() => connection.current?.send({ type: 'mediaKey', key: 'mute' })}
+                    send={key => connection.current?.send({ type: 'mediaKey', key })}
                   />
                   {keyboardReady && (
                     <ScrollView
@@ -788,6 +844,15 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: palette.button,
   },
+  volumeControls: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: palette.button,
+  },
+  volumeSegment: { minHeight: 48, minWidth: 52, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14 },
+  volumeDivider: { width: 1, marginVertical: 12, backgroundColor: palette.background },
   buttonText: { color: palette.text, fontSize: 14 },
   primary: { backgroundColor: palette.accent },
   primaryText: { color: palette.background, fontWeight: '700' },

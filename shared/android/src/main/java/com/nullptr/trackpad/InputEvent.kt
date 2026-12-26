@@ -19,10 +19,10 @@ enum class KeyboardKey(val wireName: String, val label: String, val keyCode: Int
     DOWN("down", "↓", KeyEvent.KEYCODE_DPAD_DOWN),
 }
 
-enum class MediaKey(val wireName: String, val keyCode: Int) {
-    VOLUME_UP("volumeUp", KeyEvent.KEYCODE_VOLUME_UP),
-    VOLUME_DOWN("volumeDown", KeyEvent.KEYCODE_VOLUME_DOWN),
-    MUTE("mute", KeyEvent.KEYCODE_VOLUME_MUTE),
+enum class MediaKey(val wireName: String) {
+    VOLUME_UP("volumeUp"),
+    VOLUME_DOWN("volumeDown"),
+    MUTE("mute"),
 }
 
 sealed interface InputEvent {

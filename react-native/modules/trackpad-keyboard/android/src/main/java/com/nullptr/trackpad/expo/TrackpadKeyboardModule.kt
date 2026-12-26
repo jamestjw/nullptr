@@ -1,42 +1,21 @@
 package com.nullptr.trackpad.expo
 
 import android.content.Context
-import android.view.KeyEvent
-import android.view.Window
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import com.nullptr.trackpad.InputEvent
 import com.nullptr.trackpad.KeyboardInput
 import com.nullptr.trackpad.KeyboardKey
-import com.nullptr.trackpad.MediaKey
 import expo.modules.kotlin.AppContext
-import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 
 class TrackpadKeyboardModule : Module() {
-    private var volumeKeysEnabled = false
-    private var volumeKeys: VolumeKeys? = null
-
     override fun definition() = ModuleDefinition {
         Name("TrackpadKeyboard")
-
-        Events("onVolumeKey")
-
-        AsyncFunction("setVolumeKeysEnabled") { enabled: Boolean ->
-            volumeKeysEnabled = enabled
-            syncVolumeKeys()
-        }.runOnQueue(Queues.MAIN)
-
-        OnActivityEntersForeground { syncVolumeKeys() }
-
-        OnActivityDestroys {
-            volumeKeys?.restore()
-            volumeKeys = null
-        }
 
         View(TrackpadKeyboardView::class) {
             Events("onInput", "onDismiss")
@@ -53,44 +32,6 @@ class TrackpadKeyboardModule : Module() {
                 view.preparePointerPress(id)
             }
         }
-    }
-
-    private fun syncVolumeKeys() {
-        val window = appContext.currentActivity?.window?.takeIf { volumeKeysEnabled }
-        if (volumeKeys?.window === window) return
-        volumeKeys?.restore()
-        volumeKeys = window?.let {
-            VolumeKeys(it, it.callback) { key -> sendEvent("onVolumeKey", mapOf("key" to key.wireName)) }
-        }?.also { it.window.callback = it }
-    }
-}
-
-private class VolumeKeys(
-    val window: Window,
-    private val original: Window.Callback,
-    private val onKey: (MediaKey) -> Unit,
-) : Window.Callback by original {
-    private val held = mutableSetOf<Int>()
-    private var active = true
-
-    fun restore() {
-        active = false
-        if (window.callback === this) window.callback = original
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val key = MediaKey.entries.find { it.keyCode == event.keyCode }
-        if (key != null) {
-            when (event.action) {
-                KeyEvent.ACTION_DOWN -> if (active) {
-                    held += event.keyCode
-                    onKey(key)
-                    return true
-                }
-                KeyEvent.ACTION_UP -> if (held.remove(event.keyCode)) return true
-            }
-        }
-        return original.dispatchKeyEvent(event)
     }
 }
 

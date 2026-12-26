@@ -2,15 +2,18 @@ package com.nullptr.trackpad
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
-import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -51,8 +54,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var pairAgain: Button
     private lateinit var keyboardInput: KeyboardInput
     private lateinit var keyboardButton: Button
-    private lateinit var muteButton: Button
-    private lateinit var gestureHelp: TextView
+    private lateinit var volumeButtons: List<Button>
     private lateinit var keyboardControls: ViewSwitcher
     private lateinit var keyboardNotice: TextView
     private val expireKeyboardNotice = Runnable { keyboardNotice.isVisible = false }
@@ -65,7 +67,6 @@ class MainActivity : ComponentActivity() {
     private var screen = Screen.PAIRING
     private var pairingReturn = Screen.DEVICES
     private var foregroundActivity = false
-    private val heldVolumeKeys = mutableSetOf<Int>()
     private val navigationBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when (screen) {
@@ -113,20 +114,6 @@ class MainActivity : ComponentActivity() {
         connection.dispose()
         super.onDestroy()
     }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val key = MediaKey.entries.find { it.keyCode == keyCode }
-        if (key == null || !controlsComputerVolume()) return super.onKeyDown(keyCode, event)
-        heldVolumeKeys += keyCode
-        connection.send(InputEvent.Media(key))
-        return true
-    }
-
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        heldVolumeKeys.remove(keyCode) || super.onKeyUp(keyCode, event)
-
-    private fun controlsComputerVolume() = foregroundActivity && screen == Screen.TRACKPAD &&
-        connection.status == TrackpadConnection.Status.CONNECTED && connection.capabilities.media
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("screen", screen.name)
@@ -292,7 +279,7 @@ class MainActivity : ComponentActivity() {
         pad.sensitivity = 0.4f + savedSensitivity() / 50f
         pad.invertScroll = prefs.getBoolean("invertScroll", false)
         root.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(14) })
-        gestureHelp = label("", 13, muted)
+        val gestureHelp = label("Tap to click · Hold to drag · Two fingers to scroll or right-click", 13, muted)
         root.addView(gestureHelp, spaced(top = 10))
         keyboardInput = KeyboardInput(this) { event ->
             acceptsInput() && connection.sendKeyboard(event)
@@ -304,9 +291,28 @@ class MainActivity : ComponentActivity() {
             trackpadKeyboard.show()
             keyboardControls.displayedChild = 1
         }
-        muteButton = button("Mute") {
-            if (acceptsInput()) connection.send(InputEvent.Media(MediaKey.MUTE))
-        }.apply { contentDescription = "Mute computer" }
+        fun sendMedia(key: MediaKey) {
+            if (acceptsInput()) connection.send(InputEvent.Media(key))
+        }
+        volumeButtons = listOf(
+            volumeButton("−", "Volume down", repeats = true) { sendMedia(MediaKey.VOLUME_DOWN) },
+            volumeButton("Mute", "Mute computer", repeats = false) { sendMedia(MediaKey.MUTE) },
+            volumeButton("+", "Volume up", repeats = true) { sendMedia(MediaKey.VOLUME_UP) },
+        )
+        val volumeControls = LinearLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(37, 48, 59))
+                cornerRadius = dp(14).toFloat()
+            }
+            clipToOutline = true
+            showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+            dividerDrawable = GradientDrawable().apply {
+                setColor(backgroundColor)
+                setSize(dp(1), 0)
+            }
+            dividerPadding = dp(12)
+            volumeButtons.forEach(::addView)
+        }
         val desktopKeys = listOf(KeyboardKey.ESCAPE, KeyboardKey.TAB, KeyboardKey.BACKSPACE, KeyboardKey.ENTER)
         val directionKeys = listOf(KeyboardKey.LEFT, KeyboardKey.UP, KeyboardKey.DOWN, KeyboardKey.RIGHT)
         fun keyRow(keys: List<KeyboardKey>, leadingButton: Button? = null) = LinearLayout(this).apply {
@@ -338,7 +344,7 @@ class MainActivity : ComponentActivity() {
             setMeasureAllChildren(false)
             addView(LinearLayout(this@MainActivity).apply {
                 addView(keyboardButton)
-                addView(muteButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+                addView(volumeControls, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
             }, -2, -2)
             addView(keyRows, -1, -2)
         }
@@ -532,9 +538,7 @@ class MainActivity : ComponentActivity() {
             expireKeyboardNotice.run()
         }
         keyboardButton.isEnabled = keyboardReady
-        muteButton.isEnabled = mediaReady
-        gestureHelp.text = "Tap to click · Hold to drag · Two fingers to scroll or right-click" +
-            if (mediaReady) " · Volume buttons control the computer" else ""
+        volumeButtons.forEach { it.isEnabled = mediaReady }
         val outdated = listOfNotNull("Keyboard".takeUnless { keyboardReady }, "volume control".takeUnless { mediaReady })
         val target = computers.active?.displayName
         status.text = when (state) {
@@ -583,6 +587,40 @@ class MainActivity : ComponentActivity() {
                 cornerRadius = dp(14).toFloat()
             }
             setOnClickListener { action() }
+        }
+
+    private fun volumeButton(text: String, description: String, repeats: Boolean, send: () -> Unit) =
+        Button(this).apply {
+            this.text = text
+            contentDescription = description
+            isAllCaps = false
+            minimumHeight = dp(48)
+            minHeight = dp(48)
+            minimumWidth = dp(52)
+            minWidth = dp(52)
+            setPadding(dp(14), 0, dp(14), 0)
+            setTextColor(textColor)
+            background = RippleDrawable(ColorStateList.valueOf(Color.argb(48, 255, 255, 255)), null, ColorDrawable(Color.WHITE))
+            var repeated = false
+            val repeat = object : Runnable {
+                override fun run() {
+                    if (!isEnabled || !isPressed) return
+                    repeated = true
+                    send()
+                    postDelayed(this, 150)
+                }
+            }
+            if (repeats) setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        repeated = false
+                        postDelayed(repeat, 400)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(repeat)
+                }
+                false
+            }
+            setOnClickListener { if (!repeated) send() }
         }
 
     private fun label(text: String, size: Int, color: Int, bold: Boolean = false) =
