@@ -39,6 +39,10 @@ func (d testDriver) TapKey(key keyboardKey) keyboardIssue {
 	return ""
 }
 
+func (d testDriver) TapMediaKey(key mediaKey) {
+	d <- "media " + string(key)
+}
+
 func (d testDriver) Close() {}
 
 func (d testDriver) expect(t *testing.T, want string) {
@@ -99,6 +103,9 @@ func dialInput(t *testing.T, server *httptest.Server, header http.Header, want i
 	}
 	if got := response.Header.Get("X-Nullptr-Keyboard"); got != "1" {
 		t.Fatalf("keyboard capability = %q, want 1", got)
+	}
+	if got := response.Header.Get("X-Nullptr-Media"); got != "1" {
+		t.Fatalf("media capability = %q, want 1", got)
 	}
 	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
@@ -190,6 +197,9 @@ func TestNativeClientChecksCredentialAndConnects(t *testing.T) {
 		}
 		if advertised := res.Header.Get(keyboardHeader) == "1"; advertised != (check.want == http.StatusNoContent) {
 			t.Fatalf("keyboard support advertised with status %d: %t", res.StatusCode, advertised)
+		}
+		if advertised := res.Header.Get("X-Nullptr-Media") == "1"; advertised != (check.want == http.StatusNoContent) {
+			t.Fatalf("media support advertised with status %d: %t", res.StatusCode, advertised)
 		}
 	}
 	headers := bearer(testToken)
@@ -330,9 +340,15 @@ func TestInputMixesTypingAndPointerEvents(t *testing.T) {
 	sendRecord(t, conn, `{"type":"move","dx":1,"dy":2}`)
 	sendRecord(t, conn, `{"type":"text","text":"Hello, déjà!"}`)
 	sendRecord(t, conn, `{"type":"keyTap","key":"enter"}`)
+	sendRecord(t, conn, `{"type":"mediaKey","key":"volumeUp"}`)
+	sendRecord(t, conn, `{"type":"mediaKey","key":"volumeDown"}`)
+	sendRecord(t, conn, `{"type":"mediaKey","key":"mute"}`)
 	driver.expect(t, "move 1 2")
 	driver.expect(t, "text Hello, déjà!")
 	driver.expect(t, "key enter")
+	driver.expect(t, "media volumeUp")
+	driver.expect(t, "media volumeDown")
+	driver.expect(t, "media mute")
 }
 
 type keyboardIssueDriver struct{ testDriver }
@@ -371,6 +387,9 @@ func TestInputRejectsInvalidKeyboardEvents(t *testing.T) {
 		`{"type":"text","text":"bad\ninput"}`,
 		fmt.Sprintf(`{"type":"text","text":%q}`, strings.Repeat("é", 65)),
 		`{"type":"keyTap","key":"F1"}`,
+		`{"type":"keyTap","key":"mute"}`,
+		`{"type":"mediaKey","key":"enter"}`,
+		`{"type":"mediaKey"}`,
 	} {
 		t.Run(record, func(t *testing.T) {
 			server, _, _ := startTestServer(t, nil, inputTimeout, "100.65.0.1:6123")

@@ -68,6 +68,8 @@ class TrackpadConnection(
         IDLE, CONNECTING, CONNECTED, RETRYING, UNPAIRED
     }
 
+    data class Capabilities(val keyboard: Boolean = false, val media: Boolean = false)
+
     enum class KeyboardIssue(val wireName: String) {
         UNAVAILABLE("unavailable"),
         MODIFIERS_ACTIVE("modifiersActive"),
@@ -95,7 +97,7 @@ class TrackpadConnection(
     private var pairing: Call? = null
     var status = Status.IDLE
         private set
-    var supportsKeyboard = false
+    var capabilities = Capabilities()
         private set
     private var retryDelay = 500L
     private val retry = Runnable { open() }
@@ -183,7 +185,8 @@ class TrackpadConnection(
     private fun enqueue(event: InputEvent): Boolean {
         val active = socket ?: return false
         if (status != Status.CONNECTED) return false
-        if (event is InputEvent.Keyboard && !supportsKeyboard) return false
+        if (event is InputEvent.Keyboard && !capabilities.keyboard) return false
+        if (event is InputEvent.Media && !capabilities.media) return false
         if (active.queueSize() > 4096 || !active.send(event.toJson().toString())) {
             main.post { disconnected(active) }
             return false
@@ -207,11 +210,14 @@ class TrackpadConnection(
             .build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val keyboard = response.header("X-Nullptr-Keyboard") == "1"
+                val supported = Capabilities(
+                    keyboard = response.header("X-Nullptr-Keyboard") == "1",
+                    media = response.header("X-Nullptr-Media") == "1",
+                )
                 main.post {
                     if (socket !== webSocket) return@post
                     retryDelay = 500
-                    update(Status.CONNECTED, keyboard)
+                    update(Status.CONNECTED, supported)
                 }
             }
 
@@ -220,7 +226,7 @@ class TrackpadConnection(
                 if (notice.optString("type") != "keyboardIssue") return
                 val issue = KeyboardIssue.entries.find { it.wireName == notice.optString("reason") } ?: return
                 main.post {
-                    if (socket === webSocket && supportsKeyboard) onKeyboardIssue(issue)
+                    if (socket === webSocket && capabilities.keyboard) onKeyboardIssue(issue)
                 }
             }
 
@@ -255,9 +261,9 @@ class TrackpadConnection(
         retryDelay = (retryDelay * 2).coerceAtMost(5_000)
     }
 
-    private fun update(next: Status, keyboard: Boolean = false) {
+    private fun update(next: Status, supported: Capabilities = Capabilities()) {
         status = next
-        supportsKeyboard = keyboard
+        capabilities = supported
         onStatus(next)
     }
 }

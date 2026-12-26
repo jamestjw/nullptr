@@ -19,6 +19,12 @@ enum class KeyboardKey(val wireName: String, val label: String, val keyCode: Int
     DOWN("down", "↓", KeyEvent.KEYCODE_DPAD_DOWN),
 }
 
+enum class MediaKey(val wireName: String) {
+    VOLUME_UP("volumeUp"),
+    VOLUME_DOWN("volumeDown"),
+    MUTE("mute"),
+}
+
 sealed interface InputEvent {
     fun toJson(): JSONObject
 
@@ -33,6 +39,10 @@ sealed interface InputEvent {
     data class Button(val button: MouseButton, val down: Boolean) : InputEvent {
         override fun toJson() =
             JSONObject().put("type", "button").put("button", button.wireName).put("down", down)
+    }
+
+    data class Media(val key: MediaKey) : InputEvent {
+        override fun toJson() = JSONObject().put("type", "mediaKey").put("key", key.wireName)
     }
 
     sealed interface Keyboard : InputEvent

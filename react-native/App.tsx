@@ -29,6 +29,7 @@ import { connect, pair, parsePairingQr } from './src/connection';
 import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
 import type { KeyboardEvent, KeyboardIssue, KeyboardKey } from './src/keyboard';
+import type { MediaKey } from './src/media';
 import { defaultSettings, emptyDevices, load, maxSensitivityProgress, saveDevices, saveSettings } from './src/storage';
 import type { Devices, SavedComputer, Settings } from './src/storage';
 
@@ -97,6 +98,74 @@ function Button({
     >
       <Text style={[styles.buttonText, primary && styles.primaryText]}>{label}</Text>
     </Pressable>
+  );
+}
+
+function VolumeSegment({
+  label,
+  accessibilityLabel,
+  disabled,
+  repeats,
+  onPress,
+}: {
+  label: string;
+  accessibilityLabel: string;
+  disabled: boolean;
+  repeats: boolean;
+  onPress: () => void;
+}) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const repeated = useRef(false);
+  const press = useRef(onPress);
+  press.current = onPress;
+  const stop = useCallback(() => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
+  useEffect(() => stop, [stop]);
+  useEffect(() => {
+    if (disabled) stop();
+  }, [disabled, stop]);
+
+  function start() {
+    repeated.current = false;
+    const schedule = (delay: number) => {
+      timer.current = setTimeout(() => {
+        repeated.current = true;
+        press.current();
+        schedule(150);
+      }, delay);
+    };
+    schedule(400);
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPressIn={repeats ? start : undefined}
+      onPressOut={repeats ? stop : undefined}
+      onPress={() => {
+        if (!repeated.current) onPress();
+      }}
+      style={({ pressed }) => [styles.volumeSegment, (pressed || disabled) && styles.dimmed]}
+    >
+      <Text style={styles.buttonText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function VolumeControls({ disabled, send }: { disabled: boolean; send: (key: MediaKey) => void }) {
+  return (
+    <View style={styles.volumeControls}>
+      <VolumeSegment label="−" accessibilityLabel="Volume down" disabled={disabled} repeats onPress={() => send('volumeDown')} />
+      <View style={styles.volumeDivider} />
+      <VolumeSegment label="Mute" accessibilityLabel="Mute computer" disabled={disabled} repeats={false} onPress={() => send('mute')} />
+      <View style={styles.volumeDivider} />
+      <VolumeSegment label="+" accessibilityLabel="Volume up" disabled={disabled} repeats onPress={() => send('volumeUp')} />
+    </View>
   );
 }
 
@@ -411,6 +480,7 @@ export default function App() {
   const label = computer?.name ?? address;
   const wantsConnection = screen === 'trackpad' || screen === 'settings' || screen === 'devices';
   const keyboardReady = status.kind === 'CONNECTED' && status.keyboard;
+  const mediaReady = status.kind === 'CONNECTED' && status.media;
   const liveKeyboardOpen = !!LiveKeyboard && keyboardOpen && keyboardReady;
 
   const setLiveKeyboard = useCallback((view: LiveKeyboardHandle | null) => {
@@ -581,10 +651,12 @@ export default function App() {
     return () => back.remove();
   }, [screen]);
 
+  const outdated = [!keyboardReady && 'Keyboard', !mediaReady && 'volume control'].filter(Boolean);
   const statusText: Record<ConnectionStatus['kind'], string> = {
     IDLE: label ? `Saved computer · ${label}` : 'No computer paired',
     CONNECTING: `Connecting to ${label}…`,
-    CONNECTED: `Connected · ${label}${keyboardReady ? '' : ' · Trackpad only'}`,
+    CONNECTED: outdated.length ? `Connected · ${label}\nUpdate the companion to use ${outdated.join(' and ')}.`
+      : `Connected · ${label}`,
     RETRYING: 'Connection lost. Retrying…',
     UNPAIRED: 'Pairing expired or was replaced. Pair again.',
     UPDATE_REQUIRED: 'Update the companion on your computer.',
@@ -682,6 +754,10 @@ export default function App() {
                     disabled={!keyboardReady}
                     onPress={() => setKeyboardOpen(true)}
                   />
+                  <VolumeControls
+                    disabled={!mediaReady}
+                    send={key => connection.current?.send({ type: 'mediaKey', key })}
+                  />
                   {keyboardReady && (
                     <ScrollView
                       horizontal
@@ -768,6 +844,15 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: palette.button,
   },
+  volumeControls: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: palette.button,
+  },
+  volumeSegment: { minHeight: 48, minWidth: 52, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14 },
+  volumeDivider: { width: 1, marginVertical: 12, backgroundColor: palette.background },
   buttonText: { color: palette.text, fontSize: 14 },
   primary: { backgroundColor: palette.accent },
   primaryText: { color: palette.background, fontWeight: '700' },
