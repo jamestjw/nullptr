@@ -4,9 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -14,10 +12,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.io.IOException
-import java.net.InetAddress
-import java.net.Proxy
 import java.net.UnknownHostException
-import java.util.concurrent.TimeUnit
 
 class TailnetAddress private constructor(val host: String, val port: Int) {
     val isMagicDNS: Boolean get() = host.any { it !in '0'..'9' && it != '.' }
@@ -68,7 +63,11 @@ class TrackpadConnection(
         IDLE, CONNECTING, CONNECTED, RETRYING, UNPAIRED
     }
 
-    data class Capabilities(val keyboard: Boolean = false, val media: Boolean = false)
+    data class Capabilities(
+        val keyboard: Boolean = false,
+        val media: Boolean = false,
+        val microphone: Boolean? = null,
+    )
 
     enum class KeyboardIssue(val wireName: String) {
         UNAVAILABLE("unavailable"),
@@ -77,21 +76,7 @@ class TrackpadConnection(
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val http = OkHttpClient.Builder()
-        .proxy(Proxy.NO_PROXY)
-        .dns(object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> =
-                Dns.SYSTEM.lookup(hostname).filter {
-                    val bytes = it.address
-                    bytes.size == 4 && bytes[0].toInt() == 100 && bytes[1].toInt() in 64..127
-                }.ifEmpty { throw UnknownHostException("No Tailscale IPv4 address for $hostname") }
-        })
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
-        .pingInterval(4, TimeUnit.SECONDS)
-        .build()
+    private val http = tailnetHttpClient()
     private var computer: PairedComputer? = null
     private var socket: WebSocket? = null
     private var pairing: Call? = null
@@ -213,6 +198,7 @@ class TrackpadConnection(
                 val supported = Capabilities(
                     keyboard = response.header("X-Nullptr-Keyboard") == "1",
                     media = response.header("X-Nullptr-Media") == "1",
+                    microphone = response.header("X-Nullptr-Microphone")?.let { it == "1" },
                 )
                 main.post {
                     if (socket !== webSocket) return@post

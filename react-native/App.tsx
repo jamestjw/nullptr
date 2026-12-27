@@ -30,6 +30,7 @@ import type { Computer, ConnectionStatus } from './src/connection';
 import { keyboardIssues, keyboardRecords, specialKeys } from './src/keyboard';
 import type { KeyboardEvent, KeyboardIssue, KeyboardKey } from './src/keyboard';
 import type { MediaKey } from './src/media';
+import { microphoneAvailable, startMicrophone, stopMicrophone, useMicrophoneStatus } from './src/microphone';
 import { defaultSettings, emptyDevices, load, maxSensitivityProgress, saveDevices, saveSettings } from './src/storage';
 import type { Devices, SavedComputer, Settings } from './src/storage';
 
@@ -469,6 +470,8 @@ export default function App() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [keyboardNotice, setKeyboardNotice] = useState<string | null>(null);
+  const microphone = useMicrophoneStatus();
+  const [microphoneDenied, setMicrophoneDenied] = useState(false);
   const connection = useRef<ReturnType<typeof connect> | null>(null);
   const liveKeyboard = useRef<LiveKeyboardHandle | null>(null);
   const pendingPointer = useRef<PendingPointerPress[]>([]);
@@ -481,6 +484,9 @@ export default function App() {
   const wantsConnection = screen === 'trackpad' || screen === 'settings' || screen === 'devices';
   const keyboardReady = status.kind === 'CONNECTED' && status.keyboard;
   const mediaReady = status.kind === 'CONNECTED' && status.media;
+  const microphoneRunning = microphone.state !== 'off';
+  const microphoneSupport = status.kind === 'CONNECTED' ? status.microphone : null;
+  const showMicrophone = microphoneAvailable && (microphoneRunning || microphoneSupport !== false);
   const liveKeyboardOpen = !!LiveKeyboard && keyboardOpen && keyboardReady;
 
   const setLiveKeyboard = useCallback((view: LiveKeyboardHandle | null) => {
@@ -531,6 +537,15 @@ export default function App() {
       keyboard.tap(key).catch(() => setKeyboardNotice('Input was not sent. Try again.'));
     } else {
       connection.current?.send({ type: 'keyTap', key });
+    }
+  }
+
+  async function toggleMicrophone() {
+    setMicrophoneDenied(false);
+    if (microphoneRunning) {
+      stopMicrophone();
+    } else if (address && token) {
+      setMicrophoneDenied(!await startMicrophone({ address, token }, computer.name ?? address));
     }
   }
 
@@ -603,6 +618,7 @@ export default function App() {
         next.computers.find(item => item.address === next.selected)?.token !== token) {
       connection.current?.stop();
       connection.current = null;
+      stopMicrophone();
       setStatus({ kind: 'IDLE' });
       setDraft('');
       setKeyboardNotice(null);
@@ -614,6 +630,7 @@ export default function App() {
   function showPairing(target?: string) {
     connection.current?.stop();
     connection.current = null;
+    stopMicrophone();
     setStatus({ kind: 'IDLE' });
     setPairingAddress(target ?? null);
     setScreen('pairing');
@@ -651,7 +668,16 @@ export default function App() {
     return () => back.remove();
   }, [screen]);
 
-  const outdated = [!keyboardReady && 'Keyboard', !mediaReady && 'volume control'].filter(Boolean);
+  const outdated = [
+    !keyboardReady && 'Keyboard',
+    !mediaReady && 'volume control',
+    microphoneAvailable && microphoneSupport === null && "your phone's microphone",
+  ].filter(Boolean);
+  const microphoneNotice = microphoneDenied ? 'Allow microphone access in your phone settings.' : {
+    off: microphone.error,
+    connecting: 'Connecting the microphone…',
+    on: 'Microphone on. Choose “nullptr phone microphone” as the input on your computer.',
+  }[microphone.state];
   const statusText: Record<ConnectionStatus['kind'], string> = {
     IDLE: label ? `Saved computer · ${label}` : 'No computer paired',
     CONNECTING: `Connecting to ${label}…`,
@@ -721,6 +747,19 @@ export default function App() {
                   <Text accessibilityLiveRegion="polite" style={[styles.muted, status.kind === 'CONNECTED' && styles.connected]}>
                     {statusText[status.kind]}
                   </Text>
+                  {showMicrophone && (
+                    <View style={styles.row}>
+                      <Button
+                        label={microphoneRunning ? 'Turn mic off' : 'Use as mic'}
+                        primary={microphoneRunning}
+                        disabled={!microphoneRunning && !microphoneSupport}
+                        onPress={() => { void toggleMicrophone(); }}
+                      />
+                      {microphoneNotice && (
+                        <Text accessibilityLiveRegion="polite" style={[styles.hint, styles.flexible]}>{microphoneNotice}</Text>
+                      )}
+                    </View>
+                  )}
                 </>
               )}
               <View style={[styles.pad, liveKeyboardOpen && styles.typingPad]}>
@@ -821,6 +860,7 @@ const styles = StyleSheet.create({
   label: { color: palette.text, fontSize: 16, flexShrink: 1 },
   muted: { color: palette.muted, fontSize: 14 },
   hint: { color: palette.muted, fontSize: 13 },
+  flexible: { flex: 1 },
   connected: { color: palette.accent },
   error: { color: palette.error },
   notice: { color: '#ffcd8e', fontSize: 13 },
