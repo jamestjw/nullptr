@@ -21,4 +21,5 @@ Read the matching journey before interacting with the app. Each mapped entry poi
 - [Trackpad gestures](gestures.md) — move, click, drag, right-click, and scroll.
 - [Remote keyboard](keyboard.md) — IME text and special keys in the focused desktop window.
 - [Volume control](volume.md) — on-screen −, Mute, and + send the desktop's volume keys.
+- [Phone microphone](microphone.md) — phone audio as an input device on the computer.
 - [Settings](settings.md) — sensitivity, inverted scroll, and persistence.

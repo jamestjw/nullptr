@@ -84,12 +84,12 @@ type inputRecord struct {
 	Key    string      `json:"key"`
 }
 
-type inputSession struct {
+type clientSession struct {
 	conn *websocket.Conn
 	done chan struct{}
 }
 
-func (s *inputSession) run(driver inputDriver, idle time.Duration) (endReason string) {
+func (s *clientSession) run(driver inputDriver, idle time.Duration) (endReason string) {
 	held := make(map[mouseButton]bool)
 	endReason = "connection closed"
 	defer func() {
@@ -122,13 +122,7 @@ func (s *inputSession) run(driver inputDriver, idle time.Duration) (endReason st
 	for {
 		kind, data, err := s.conn.ReadMessage()
 		if err != nil {
-			if closeErr, ok := err.(*websocket.CloseError); ok {
-				endReason = fmt.Sprintf("peer closed websocket (code %d: %s)", closeErr.Code, closeErr.Text)
-			} else if netErr, ok := err.(interface{ Timeout() bool }); ok && netErr.Timeout() {
-				endReason = "idle timeout"
-			} else {
-				endReason = fmt.Sprintf("read failed: %v", err)
-			}
+			endReason = readEndReason(err)
 			return
 		}
 		if kind != websocket.TextMessage {
@@ -169,7 +163,17 @@ func (s *inputSession) run(driver inputDriver, idle time.Duration) (endReason st
 	}
 }
 
-func (s *inputSession) ping(stop <-chan struct{}) {
+func readEndReason(err error) string {
+	if closeErr, ok := err.(*websocket.CloseError); ok {
+		return fmt.Sprintf("peer closed websocket (code %d: %s)", closeErr.Code, closeErr.Text)
+	}
+	if netErr, ok := err.(interface{ Timeout() bool }); ok && netErr.Timeout() {
+		return "idle timeout"
+	}
+	return fmt.Sprintf("read failed: %v", err)
+}
+
+func (s *clientSession) ping(stop <-chan struct{}) {
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
@@ -185,7 +189,7 @@ func (s *inputSession) ping(stop <-chan struct{}) {
 	}
 }
 
-func (s *inputSession) close(code int, reason string) {
+func (s *clientSession) close(code int, reason string) {
 	message := websocket.FormatCloseMessage(code, reason)
 	s.conn.WriteControl(websocket.CloseMessage, message, time.Now().Add(writeTimeout))
 }

@@ -1,5 +1,6 @@
 package com.nullptr.trackpad
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -9,6 +10,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
@@ -27,6 +29,7 @@ import android.widget.TextView
 import android.widget.ViewSwitcher
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -56,6 +59,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var keyboardButton: Button
     private lateinit var volumeButtons: List<Button>
     private lateinit var keyboardControls: ViewSwitcher
+    private lateinit var microphoneButton: Button
+    private lateinit var microphoneNotice: TextView
     private lateinit var keyboardNotice: TextView
     private val expireKeyboardNotice = Runnable { keyboardNotice.isVisible = false }
     private lateinit var addressField: EditText
@@ -79,12 +84,26 @@ class MainActivity : ComponentActivity() {
     private val scanPairing = registerForActivityResult(ScanContract()) { result ->
         if (screen == Screen.PAIRING && submit.isEnabled) result.contents?.let(::readPairingQr)
     }
+    private val requestMicrophone =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            if (screen != Screen.TRACKPAD) return@registerForActivityResult
+            if (granted[Manifest.permission.RECORD_AUDIO] == true) {
+                computers.active?.let {
+                    MicrophoneService.start(this, it.address.toString(), it.token, it.displayName)
+                }
+            } else {
+                microphoneNotice.text = "Allow microphone access in your phone settings."
+                microphoneNotice.isVisible = true
+            }
+        }
+    private val renderMicrophone: (MicrophoneService.Status) -> Unit = ::showMicrophone
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         connection = TrackpadConnection(::renderConnection, ::showKeyboardIssue)
+        MicrophoneService.listeners.add(renderMicrophone)
         onBackPressedDispatcher.addCallback(this, navigationBack)
         val savedScreen = savedInstanceState?.getString("screen")
         when {
@@ -111,6 +130,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        MicrophoneService.listeners.remove(renderMicrophone)
         connection.dispose()
         super.onDestroy()
     }
@@ -150,6 +170,7 @@ class MainActivity : ComponentActivity() {
         pairingReturn = if (fromTrackpad) Screen.TRACKPAD else Screen.DEVICES
         navigationBack.isEnabled = computers.active != null
         connection.stop()
+        MicrophoneService.stop(this)
         buildRoot()
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val form = LinearLayout(this).apply {
@@ -264,10 +285,19 @@ class MainActivity : ComponentActivity() {
             marginStart = dp(8)
         })
         header.addView(toolbar)
-        header.addView(label("Trackpad", 28, textColor, bold = true))
+        val titleRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(label("Trackpad", 28, textColor, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        microphoneButton = button("Use as mic") { if (acceptsInput()) toggleMicrophone() }
+        titleRow.addView(microphoneButton)
+        header.addView(titleRow, spaced(top = 8))
         root.addView(header)
         status = label("", 14, muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         root.addView(status, spaced(top = 6))
+        microphoneNotice = label("", 13, muted).apply {
+            isVisible = false
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        header.addView(microphoneNotice, spaced(top = 6))
         pairAgain = button("Pair again") { showPairing(computers.active?.address?.toString(), fromTrackpad = true) }
         root.addView(pairAgain, spaced(top = 8))
         pad = TouchpadView(this) { event ->
@@ -370,6 +400,40 @@ class MainActivity : ComponentActivity() {
             insets
         }
         renderConnection(connection.status)
+        showMicrophone(MicrophoneService.status)
+    }
+
+    private fun toggleMicrophone() {
+        if (MicrophoneService.status.state != MicrophoneService.State.OFF) {
+            MicrophoneService.stop(this)
+            return
+        }
+        val permissions = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) permissions += Manifest.permission.POST_NOTIFICATIONS
+        requestMicrophone.launch(permissions.toTypedArray())
+    }
+
+    private fun showMicrophone(microphone: MicrophoneService.Status) {
+        if (screen != Screen.TRACKPAD) return
+        val running = microphone.state != MicrophoneService.State.OFF
+        styleButton(microphoneButton, prominent = running)
+        microphoneButton.text = if (running) "Turn mic off" else "Use as mic"
+        microphoneNotice.text = when (microphone.state) {
+            MicrophoneService.State.OFF -> microphone.error
+            MicrophoneService.State.CONNECTING -> "Connecting the microphone…"
+            MicrophoneService.State.ON ->
+                "Microphone on. Choose “nullptr phone microphone” as the input on your computer."
+        }
+        microphoneNotice.isVisible = !microphoneNotice.text.isNullOrEmpty()
+        updateMicrophoneAvailability()
+    }
+
+    private fun updateMicrophoneAvailability() {
+        val running = MicrophoneService.status.state != MicrophoneService.State.OFF
+        val connected = connection.status == TrackpadConnection.Status.CONNECTED
+        val supported = connection.capabilities.microphone
+        microphoneButton.isVisible = running || !connected || supported != false
+        microphoneButton.isEnabled = running || (connected && supported == true)
     }
 
     private fun closeKeyboard(commit: Boolean) {
@@ -410,6 +474,7 @@ class MainActivity : ComponentActivity() {
             val actions = LinearLayout(this)
             if (!active) {
                 actions.addView(button("Use") {
+                    MicrophoneService.stop(this)
                     computers.select(computer.address)
                     startSelected()
                     showTrackpad()
@@ -475,7 +540,10 @@ class MainActivity : ComponentActivity() {
                 if (computers.active == null) {
                     showPairing()
                 } else {
-                    if (wasActive) startSelected()
+                    if (wasActive) {
+                        MicrophoneService.stop(this)
+                        startSelected()
+                    }
                     showDevices()
                 }
             }
@@ -539,7 +607,12 @@ class MainActivity : ComponentActivity() {
         }
         keyboardButton.isEnabled = keyboardReady
         volumeButtons.forEach { it.isEnabled = mediaReady }
-        val outdated = listOfNotNull("Keyboard".takeUnless { keyboardReady }, "volume control".takeUnless { mediaReady })
+        updateMicrophoneAvailability()
+        val outdated = listOfNotNull(
+            "Keyboard".takeUnless { keyboardReady },
+            "volume control".takeUnless { mediaReady },
+            "your phone's microphone".takeIf { connection.capabilities.microphone == null },
+        )
         val target = computers.active?.displayName
         status.text = when (state) {
             TrackpadConnection.Status.IDLE -> "Saved computer · $target"
@@ -581,13 +654,17 @@ class MainActivity : ComponentActivity() {
             isAllCaps = false
             minimumHeight = dp(48)
             setPadding(dp(18), 0, dp(18), 0)
-            setTextColor(if (prominent) backgroundColor else textColor)
-            background = GradientDrawable().apply {
-                setColor(if (prominent) accent else Color.rgb(37, 48, 59))
-                cornerRadius = dp(14).toFloat()
-            }
+            styleButton(this, prominent)
             setOnClickListener { action() }
         }
+
+    private fun styleButton(button: Button, prominent: Boolean) {
+        button.setTextColor(if (prominent) backgroundColor else textColor)
+        button.background = GradientDrawable().apply {
+            setColor(if (prominent) accent else Color.rgb(37, 48, 59))
+            cornerRadius = dp(14).toFloat()
+        }
+    }
 
     private fun volumeButton(text: String, description: String, repeats: Boolean, send: () -> Unit) =
         Button(this).apply {

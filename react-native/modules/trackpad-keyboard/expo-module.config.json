@@ -1,6 +1,9 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["com.nullptr.trackpad.expo.TrackpadKeyboardModule"]
+    "modules": [
+      "com.nullptr.trackpad.expo.TrackpadKeyboardModule",
+      "com.nullptr.trackpad.expo.TrackpadMicrophoneModule"
+    ]
   }
 }

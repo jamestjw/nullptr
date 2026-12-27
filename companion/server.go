@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -18,27 +19,30 @@ import (
 )
 
 const (
-	inputTimeout   = 15 * time.Second
-	pingInterval   = 5 * time.Second
-	writeTimeout   = time.Second
-	nativeOrigin   = "https://nullptr.invalid"
-	keyboardHeader = "X-Nullptr-Keyboard"
-	mediaHeader    = "X-Nullptr-Media"
+	inputTimeout     = 15 * time.Second
+	pingInterval     = 5 * time.Second
+	writeTimeout     = time.Second
+	nativeOrigin     = "https://nullptr.invalid"
+	keyboardHeader   = "X-Nullptr-Keyboard"
+	mediaHeader      = "X-Nullptr-Media"
+	microphoneHeader = "X-Nullptr-Microphone"
 )
 
 var tailnet = netip.MustParsePrefix("100.64.0.0/10")
 
 type companion struct {
-	driver    inputDriver
-	tokenFile string
-	idle      time.Duration
-	magicDNS  string
+	driver         inputDriver
+	openMicrophone microphoneOpener
+	tokenFile      string
+	idle           time.Duration
+	magicDNS       string
 
-	mu       sync.Mutex
-	token    string
-	pairing  *pairing
-	active   *inputSession
-	stopping bool
+	mu        sync.Mutex
+	token     string
+	pairing   *pairing
+	active    *clientSession
+	recording *clientSession
+	stopping  bool
 }
 
 func (c *companion) handler() http.Handler {
@@ -46,6 +50,9 @@ func (c *companion) handler() http.Handler {
 	mux.HandleFunc("POST /v1/pair", c.pair)
 	mux.HandleFunc("GET /v1/input", c.input)
 	mux.HandleFunc("GET /v1/status", c.status)
+	if c.openMicrophone != nil {
+		mux.HandleFunc("GET /v1/microphone", c.microphone)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		peer, parseErr := netip.ParseAddr(host)
@@ -116,8 +123,8 @@ func (c *companion) pair(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or expired pairing code", http.StatusUnauthorized)
 		return
 	}
-	if c.active != nil {
-		http.Error(w, "input client already connected", http.StatusConflict)
+	if c.active != nil || c.recording != nil {
+		http.Error(w, "client already connected", http.StatusConflict)
 		return
 	}
 
@@ -137,19 +144,24 @@ func (c *companion) pair(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *companion) input(w http.ResponseWriter, r *http.Request) {
-	session := c.upgrade(w, r)
+	session := c.upgrade(w, r, &c.active)
 	if session == nil {
 		return
 	}
+	defer c.finish(session, &c.active)
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 	connected := time.Now()
 	log.Printf("input websocket connected peer=%s", peer)
 	endReason := session.run(c.driver, c.idle)
 	log.Printf("input websocket disconnected peer=%s duration=%s reason=%q", peer, time.Since(connected).Round(time.Millisecond), endReason)
-	c.mu.Lock()
-	c.active = nil
-	close(session.done)
-	c.mu.Unlock()
+}
+
+func (c *companion) capabilities() http.Header {
+	microphone := "0"
+	if c.openMicrophone != nil {
+		microphone = "1"
+	}
+	return http.Header{keyboardHeader: {"1"}, mediaHeader: {"1"}, microphoneHeader: {microphone}}
 }
 
 func (c *companion) status(w http.ResponseWriter, r *http.Request) {
@@ -157,13 +169,12 @@ func (c *companion) status(w http.ResponseWriter, r *http.Request) {
 	defer c.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	if c.inputAuthorized(w, r) {
-		w.Header().Set(keyboardHeader, "1")
-		w.Header().Set(mediaHeader, "1")
+		maps.Copy(w.Header(), c.capabilities())
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func (c *companion) upgrade(w http.ResponseWriter, r *http.Request) *inputSession {
+func (c *companion) upgrade(w http.ResponseWriter, r *http.Request, slot **clientSession) *clientSession {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stopping {
@@ -173,17 +184,24 @@ func (c *companion) upgrade(w http.ResponseWriter, r *http.Request) *inputSessio
 	if !c.inputAuthorized(w, r) {
 		return nil
 	}
-	if c.active != nil {
-		http.Error(w, "input client already connected", http.StatusConflict)
+	if *slot != nil {
+		http.Error(w, "client already connected", http.StatusConflict)
 		return nil
 	}
 	upgrader := websocket.Upgrader{HandshakeTimeout: writeTimeout, CheckOrigin: inputOriginAllowed}
-	conn, err := upgrader.Upgrade(w, r, http.Header{keyboardHeader: {"1"}, mediaHeader: {"1"}})
+	conn, err := upgrader.Upgrade(w, r, c.capabilities())
 	if err != nil {
 		return nil
 	}
-	c.active = &inputSession{conn: conn, done: make(chan struct{})}
-	return c.active
+	*slot = &clientSession{conn: conn, done: make(chan struct{})}
+	return *slot
+}
+
+func (c *companion) finish(session *clientSession, slot **clientSession) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	*slot = nil
+	close(session.done)
 }
 
 func (c *companion) inputAuthorized(w http.ResponseWriter, r *http.Request) bool {
@@ -205,9 +223,12 @@ func validBearer(header, token string) bool {
 func (c *companion) stop() {
 	c.mu.Lock()
 	c.stopping = true
-	session := c.active
+	sessions := []*clientSession{c.active, c.recording}
 	c.mu.Unlock()
-	if session != nil {
+	for _, session := range sessions {
+		if session == nil {
+			continue
+		}
 		session.close(websocket.CloseGoingAway, "companion stopping")
 		session.conn.Close()
 		<-session.done

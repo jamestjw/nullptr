@@ -76,7 +76,10 @@ func run(listen string, port uint16, forcePair bool) error {
 		return err
 	}
 	defer driver.Close()
-	c := &companion{driver: driver, tokenFile: path, token: token, idle: inputTimeout, magicDNS: tailscaleMagicDNS()}
+	c := &companion{
+		driver: driver, openMicrophone: findMicrophoneOpener(), tokenFile: path, token: token,
+		idle: inputTimeout, magicDNS: tailscaleMagicDNS(),
+	}
 
 	if token == "" || forcePair {
 		c.pairing = newPairing()

@@ -6,13 +6,13 @@ import type { KeyboardEvent, KeyboardIssue } from './keyboard';
 import type { MediaEvent } from './media';
 
 export type Computer = { address: string; token: string };
-type Capabilities = { keyboard: boolean; media: boolean };
+type Capabilities = { keyboard: boolean; media: boolean; microphone: boolean | null };
 export type ConnectionStatus =
   | ({ kind: 'CONNECTED' } & Capabilities)
   | { kind: 'IDLE' | 'CONNECTING' | 'RETRYING' | 'UNPAIRED' | 'UPDATE_REQUIRED' };
 
 const nativeOrigin = 'https://nullptr.invalid';
-const unsupported: Capabilities = { keyboard: false, media: false };
+const unsupported: Capabilities = { keyboard: false, media: false, microphone: null };
 const codePattern = /^[0-9a-f]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const ipv4Pattern = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
@@ -88,9 +88,11 @@ async function request(address: string, path: string, init: Parameters<typeof fe
     const body: unknown = init?.method === 'POST' && response.status === 200
       ? await response.json().catch(() => null)
       : null;
+    const microphone = response.headers.get('X-Nullptr-Microphone');
     const capabilities: Capabilities = {
       keyboard: response.headers.get('X-Nullptr-Keyboard') === '1',
       media: response.headers.get('X-Nullptr-Media') === '1',
+      microphone: microphone === null ? null : microphone === '1',
     };
     return { status: response.status, body, capabilities };
   } finally {
